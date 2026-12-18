@@ -1,0 +1,99 @@
+diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
+index d4d72178a8349..b9888b3c8fdb1 100644
+--- a/chrome/browser/flags/android/chrome_feature_list.cc
++++ b/chrome/browser/flags/android/chrome_feature_list.cc
+@@ -894,7 +894,8 @@ BASE_FEATURE(kEdgeToEdgeMonitorConfigurations, base::FEATURE_ENABLED_BY_DEFAULT)
+ BASE_FEATURE(kEdgeToEdgeTablet, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kEdgeToEdgeTopInset, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kEdgeToEdgeUseBackupNavbarInsets, base::FEATURE_ENABLED_BY_DEFAULT);
+-BASE_FEATURE(kEnableAndroidSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
++// Thorium: extensions can show their side panels on phones and tablets.
++BASE_FEATURE(kEnableAndroidSidePanel, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kEnableAndroidSidePanelDevFeature, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kEnableAndroidSidePanelLogs, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kEnableAndroidSidePanelManualResizing, base::FEATURE_DISABLED_BY_DEFAULT);
+diff --git a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+index a3b2ccaf5769e..962ba363d5ec9 100644
+--- a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
++++ b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+@@ -1290,7 +1290,9 @@ public abstract class ChromeFeatureList {
+     public static final CachedFlag sEnableAndroidSidePanel =
+             newCachedFlag(
+                     ENABLE_ANDROID_SIDE_PANEL,
+-                    /* defaultValue= */ BuildConfig.IS_DESKTOP_ANDROID_FALSE,
++                    // Thorium: on by default so extension side panels work on all form
++                    // factors. Must match the native default in chrome_feature_list.cc.
++                    /* defaultValue= */ true,
+                     // In http://crrev.com/c/7689838, "defaultValueInTests" was set to
+                     // true for testing purposes. Detailed reasons are in that CL's commit message.
+                     //
+diff --git a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+index 35dc1f166c1dd..a76544189ab3c 100644
+--- a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
++++ b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+@@ -77,6 +77,12 @@ final class SideUiCoordinatorImpl
+ 
+     private final ViewGroup mAnchorContainerParent;
+ 
++    /** Thorium: share of a narrow window kept for the page while a side UI is showing. */
++    private static final float THORIUM_WEB_CONTENTS_WIDTH_RATIO = 0.3f;
++
++    /** Thorium: the page is never squeezed narrower than this (in dp) by side UIs. */
++    private static final int THORIUM_MIN_NARROW_WEB_CONTENTS_WIDTH_DP = 120;
++
+     private final CallbackController mCallbackController = new CallbackController();
+     private @Nullable LayoutStateProvider mLayoutStateProvider;
+     private @Nullable LayoutStateObserver mLayoutStateObserver;
+@@ -352,7 +358,7 @@ final class SideUiCoordinatorImpl
+     public SideUiSpecs getExpectedSideUiSpecsForTab(Tab tab) {
+         ThreadUtils.assertOnUiThread();
+         @Px int windowWidth = getWindowWidth();
+-        @Px int minWebContentsWidth = ViewUtils.dpToPx(mParentActivity, MIN_WEB_CONTENTS_WIDTH_DP);
++        @Px int minWebContentsWidth = getMinWebContentsWidthPx();
+         boolean isFullscreen = mFullscreenManager.getPersistentFullscreenMode();
+         return determineSideUiSpecs(windowWidth, minWebContentsWidth, isFullscreen, tab);
+     }
+@@ -373,7 +379,7 @@ final class SideUiCoordinatorImpl
+     public boolean canShowSideUi(@SideUiId int sideUiId) {
+         ThreadUtils.assertOnUiThread();
+         @Px int windowWidth = getWindowWidth();
+-        @Px int minWebContentsWidth = ViewUtils.dpToPx(mParentActivity, MIN_WEB_CONTENTS_WIDTH_DP);
++        @Px int minWebContentsWidth = getMinWebContentsWidthPx();
+         boolean isFullscreen = mFullscreenManager.getPersistentFullscreenMode();
+         var sideUiShowability =
+                 determineSideUiShowability(windowWidth, minWebContentsWidth, isFullscreen);
+@@ -579,7 +585,7 @@ final class SideUiCoordinatorImpl
+ 
+         // 3. Determine the new SideUiShowability, SideUiSpecs, and AnchorContainerTopMargins.
+         @Px int windowWidth = getWindowWidth();
+-        @Px int minWebContentsWidth = ViewUtils.dpToPx(mParentActivity, MIN_WEB_CONTENTS_WIDTH_DP);
++        @Px int minWebContentsWidth = getMinWebContentsWidthPx();
+         boolean isFullscreen = mFullscreenManager.getPersistentFullscreenMode();
+         SideUiShowability newSideUiShowability =
+                 determineSideUiShowability(windowWidth, minWebContentsWidth, isFullscreen);
+@@ -1193,6 +1199,25 @@ final class SideUiCoordinatorImpl
+                 .width();
+     }
+ 
++    /**
++     * Thorium: returns the minimum width (in px) kept for {@code WebContents} next to side UIs.
++     *
++     * <p>Upstream reserves {@link #MIN_WEB_CONTENTS_WIDTH_DP} for the page, which is wider than
++     * most phones, so side UIs such as an extension's side panel could never be shown on them. On
++     * narrower windows, keep 30% of the window (but at least {@link
++     * #THORIUM_MIN_NARROW_WEB_CONTENTS_WIDTH_DP}) for the page instead. Windows wide enough to fit
++     * the upstream minimum keep the upstream behavior.
++     */
++    private @Px int getMinWebContentsWidthPx() {
++        int windowWidthDp = ViewUtils.pxToDp(mParentActivity, getWindowWidth());
++        int proportionalWidthDp = Math.round(windowWidthDp * THORIUM_WEB_CONTENTS_WIDTH_RATIO);
++        int minWidthDp =
++                Math.min(
++                        MIN_WEB_CONTENTS_WIDTH_DP,
++                        Math.max(THORIUM_MIN_NARROW_WEB_CONTENTS_WIDTH_DP, proportionalWidthDp));
++        return ViewUtils.dpToPx(mParentActivity, minWidthDp);
++    }
++
+     @Nullable View getResizeHandleViewForTesting(@AnchorSide int side) {
+         SideUiResizeHandler resizeHandler = mResizeHandlers.get(side);
+         return resizeHandler == null ? null : resizeHandler.getHandleViewForTesting();

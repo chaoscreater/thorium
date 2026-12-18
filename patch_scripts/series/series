@@ -186,6 +186,8 @@ other/fix-extensions-menu-scrollbar.patch
 other/enable-android-devtools-frontend.patch
 other/android-extensions-opt-in-ui.patch
 other/developer-crx-installation.patch
+other/android-extension-side-panel.patch
+other/android-extension-startup-script-wait.patch
 
 # 90 - Windows GDI text rendering and native font fallbacks (default off).
 third_party/skia: other/windows-gdi-font-rendering-skia.patch

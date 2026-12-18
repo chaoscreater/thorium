@@ -133,3 +133,30 @@ target is published as `arm32` to distinguish 32-bit ARM from ARM64:
 The same suffix is used by `Thorium_Shell_*.apk` and
 `SystemWebView_*.apk`. Each output directory must still be generated and built
 for only one target CPU; renaming does not create a multi-architecture APK.
+
+## Building with GitHub Actions
+
+`.github/workflows/android-arm64.yml` builds `Thorium_Public_arm64.apk` from
+`arm64_args.gn` on GitHub's free hosted runners, so nothing has to be
+installed locally. Start it from the repository's Actions tab with
+**Build Android ARM64** > **Run workflow**.
+
+A full build takes much longer than the 6-hour limit of one GitHub job, so
+the workflow runs up to ten stages one after another
+(`android-arm64-stage.yml`). Each stage downloads the Chromium source again,
+applies Thorium, restores the previous stage's half-finished `out/thorium`
+directory, builds for about five hours, and uploads `out/thorium` for the
+next stage. Expect the whole run to take most of a day. The first stage
+compiles the files changed by the Android side panel and startup patches
+first, so a compile error in them is reported within about the first hour.
+
+The finished APK is attached to the run as the `thorium-android-arm64`
+artifact for 30 days. If a stage fails for a passing reason, such as a
+network error while downloading the source, use **Re-run failed jobs** within
+a day; the earlier stages' work is kept for 24 hours.
+
+The workflow only builds `chrome_public_apk`. It adds `use_siso = false` to
+the arguments so Ninja is used; this does not change the APK. The APK is
+signed with Chromium's public debug key, as it is for any local build without
+a custom keystore, so Android will not install it over a copy of Thorium
+signed with a different key; uninstall that copy first.

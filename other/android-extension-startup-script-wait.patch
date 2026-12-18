@@ -1,0 +1,61 @@
+diff --git a/chrome/browser/extensions/user_script_listener.cc b/chrome/browser/extensions/user_script_listener.cc
+index 91ca147504a24..88c49fab05206 100644
+--- a/chrome/browser/extensions/user_script_listener.cc
++++ b/chrome/browser/extensions/user_script_listener.cc
+@@ -7,6 +7,10 @@
+ #include <memory>
+ 
+ #include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -29,6 +33,18 @@ using content::NavigationThrottle;
+ 
+ namespace extensions {
+ 
++#if BUILDFLAG(IS_ANDROID)
++namespace {
++// Thorium: the longest a page load waits for extension content scripts at
++// browser startup on Android. Phones are slow to read extension files while
++// the browser is starting, and an extension with content scripts for every
++// site would otherwise hold back the first page until they are all read.
++// Scripts that finish loading after this still run on pages that have not yet
++// reached their injection point (for example document_idle).
++constexpr base::TimeDelta kMaxStartupScriptWait = base::Milliseconds(300);
++}  // namespace
++#endif  // BUILDFLAG(IS_ANDROID)
++
+ class UserScriptListener::Throttle : public NavigationThrottle {
+  public:
+   explicit Throttle(content::NavigationThrottleRegistry& registry)
+@@ -38,6 +54,12 @@ class UserScriptListener::Throttle : public NavigationThrottle {
+   Throttle& operator=(const Throttle&) = delete;
+ 
+   void ResumeIfDeferred() {
++#if BUILDFLAG(IS_ANDROID)
++    // The startup timeout may already have resumed this navigation.
++    if (!should_defer_) {
++      return;
++    }
++#endif
+     CHECK(should_defer_, base::NotFatalUntil::M161);
+     should_defer_ = false;
+     // Only resume the request if |this| has deferred it.
+@@ -51,6 +73,13 @@ class UserScriptListener::Throttle : public NavigationThrottle {
+     // Only defer requests if Resume has not yet been called.
+     if (should_defer_) {
+       did_defer_ = true;
++#if BUILDFLAG(IS_ANDROID)
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(&Throttle::ResumeIfDeferred,
++                         weak_ptr_factory_.GetWeakPtr()),
++          kMaxStartupScriptWait);
++#endif
+       return DEFER;
+     }
+     return PROCEED;

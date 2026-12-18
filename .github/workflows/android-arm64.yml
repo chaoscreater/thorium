@@ -1,0 +1,145 @@
+name: Build Android ARM64
+
+# Builds Thorium's Android ARM64 APK (chrome_public_apk) on GitHub's free
+# runners. One build takes far longer than the 6 hours GitHub allows a job, so
+# the work is split into stages that run one after another (see
+# android-arm64-stage.yml). Stages that are not needed are skipped. Expect the
+# whole run to take most of a day.
+#
+# Start it from the Actions tab: "Build Android ARM64" > "Run workflow".
+# The APK is attached to the finished run as the "thorium-android-arm64"
+# artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage-1:
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 1
+
+  stage-2:
+    needs: stage-1
+    if: needs.stage-1.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 2
+      previous_state: ${{ needs.stage-1.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-1.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-1.outputs.depot_tools_rev }}
+
+  stage-3:
+    needs: stage-2
+    if: needs.stage-2.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 3
+      previous_state: ${{ needs.stage-2.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-2.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-2.outputs.depot_tools_rev }}
+
+  stage-4:
+    needs: stage-3
+    if: needs.stage-3.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 4
+      previous_state: ${{ needs.stage-3.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-3.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-3.outputs.depot_tools_rev }}
+
+  stage-5:
+    needs: stage-4
+    if: needs.stage-4.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 5
+      previous_state: ${{ needs.stage-4.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-4.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-4.outputs.depot_tools_rev }}
+
+  stage-6:
+    needs: stage-5
+    if: needs.stage-5.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 6
+      previous_state: ${{ needs.stage-5.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-5.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-5.outputs.depot_tools_rev }}
+
+  stage-7:
+    needs: stage-6
+    if: needs.stage-6.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 7
+      previous_state: ${{ needs.stage-6.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-6.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-6.outputs.depot_tools_rev }}
+
+  stage-8:
+    needs: stage-7
+    if: needs.stage-7.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 8
+      previous_state: ${{ needs.stage-7.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-7.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-7.outputs.depot_tools_rev }}
+
+  stage-9:
+    needs: stage-8
+    if: needs.stage-8.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 9
+      previous_state: ${{ needs.stage-8.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-8.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-8.outputs.depot_tools_rev }}
+
+  stage-10:
+    needs: stage-9
+    if: needs.stage-9.outputs.finished == 'false'
+    uses: ./.github/workflows/android-arm64-stage.yml
+    with:
+      stage: 10
+      previous_state: ${{ needs.stage-9.outputs.state_artifact }}
+      previous_remaining: ${{ needs.stage-9.outputs.remaining }}
+      depot_tools_rev: ${{ needs.stage-9.outputs.depot_tools_rev }}
+
+  result:
+    name: Result
+    needs: [stage-1, stage-2, stage-3, stage-4, stage-5, stage-6, stage-7, stage-8, stage-9, stage-10]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report the result
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          stages = sorted(needs.items(), key=lambda item: int(item[0].split("-")[1]))
+          for name, job in stages:
+              print(f"{name}: {job['result']}")
+          if any(job["outputs"].get("finished") == "true" for _, job in stages):
+              print("The APK is ready: download the 'thorium-android-arm64' artifact from this run.")
+              sys.exit(0)
+          failed = [name for name, job in stages if job["result"] in ("failure", "cancelled")]
+          if failed:
+              print(f"::error::The build stopped in {failed[0]}. Open that stage's log for the reason.")
+          else:
+              print("::error::The build did not finish within 10 stages.")
+          sys.exit(1)
+          EOF
