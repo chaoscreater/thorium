@@ -79,50 +79,103 @@ jobs:
       - name: Make room on the runner
         run: |
           set -euo pipefail
-          echo "Disk space before clean-up:"
-          df -h / /mnt
+          echo "::group::Disk layout before clean-up"
+          df -h
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS || true
+          free -h
+          echo "CPUs: $(nproc)"
+          echo "::endgroup::"
+
           # Preinstalled toolchains that an Android Chromium build never uses.
-          # Chromium brings its own compiler, Java, Android SDK and NDK.
+          # Chromium brings its own compiler, Java, Python tools, Android SDK
+          # and NDK, and the workflow only needs the system's python3.
           sudo rm -rf \
             /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go \
-            /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/PyPy \
-            /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/az \
-            /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm \
-            /opt/microsoft /opt/google /usr/lib/firefox /opt/pipx \
-            /usr/local/aws-cli /usr/local/aws-sam-cli
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift \
+            /usr/local/julia* /opt/az /usr/local/share/powershell \
+            /usr/local/share/chromium /usr/lib/jvm /opt/microsoft /opt/google \
+            /usr/lib/firefox /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli \
+            /usr/share/miniconda /usr/local/share/vcpkg /usr/share/kotlinc \
+            /usr/local/lib/node_modules /opt/mssql-tools /usr/lib/google-cloud-sdk \
+            /usr/lib/mono
           sudo docker system prune --all --force > /dev/null 2>&1 || true
+          sudo apt-get clean
 
-          # 16 GB of swap so memory-hungry steps (the final ThinLTO link and
+          free_mb() { df --output=avail -BM "$1" | tail -n 1 | tr -dc '0-9'; }
+          # Reserves disk space for a file, never leaving a half-made one
+          # behind: a full system disk would crash the runner itself.
+          reserve() {
+            if ! sudo fallocate -l "${2}M" "$1"; then
+              sudo rm -f "$1"
+              echo "::error::Could not reserve $2 MB for $1"
+              exit 1
+            fi
+          }
+
+          # Some runners have a second, temporary disk at /mnt; some do not.
+          separate_mnt=false
+          if mountpoint -q /mnt && [ "$(stat -c %d /mnt)" != "$(stat -c %d /)" ]; then
+            separate_mnt=true
+          fi
+          echo "Separate /mnt disk: $separate_mnt"
+
+          # 8 GB of swap so memory-hungry steps (the final ThinLTO link and
           # the Java optimiser) slow down instead of crashing the runner.
           sudo swapoff -a
           sudo rm -f /mnt/swapfile /swapfile
-          sudo fallocate -l 16G /mnt/swapfile
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile > /dev/null
-          sudo swapon /mnt/swapfile
+          swapfile=/swapfile
+          if $separate_mnt && [ "$(free_mb /mnt)" -gt 10240 ]; then
+            swapfile=/mnt/swapfile
+          fi
+          reserve "$swapfile" 8192
+          sudo chmod 600 "$swapfile"
+          sudo mkswap "$swapfile" > /dev/null
+          sudo swapon "$swapfile"
 
-          # The source and build folder need more space than either disk has
-          # on its own, so join the free space of both disks into one volume.
-          # About 10 GB stays free on the system disk for packages and logs.
+          # Put the free space of the system disk (keeping 12 GB free for the
+          # runner, packages and temporary files) and of /mnt, if present,
+          # into one volume. Being a fixed-size volume, a build that runs out
+          # of space fails with a clear error instead of crashing the runner.
           command -v pvcreate > /dev/null || sudo apt-get install --yes lvm2
-          root_free_mb=$(df --output=avail -BM / | tail -n 1 | tr -dc '0-9')
-          mnt_free_mb=$(df --output=avail -BM /mnt | tail -n 1 | tr -dc '0-9')
-          sudo fallocate -l "$(( root_free_mb - 10240 ))M" /build-root.img
-          sudo fallocate -l "$(( mnt_free_mb - 1024 ))M" /mnt/build-mnt.img
-          root_loop=$(sudo losetup --find --show /build-root.img)
-          mnt_loop=$(sudo losetup --find --show /mnt/build-mnt.img)
-          sudo pvcreate --yes --force "$root_loop" "$mnt_loop" > /dev/null
-          sudo vgcreate --yes buildvg "$root_loop" "$mnt_loop" > /dev/null
+          volumes=()
+          root_mb=$(( $(free_mb /) - 12288 ))
+          if [ "$root_mb" -gt 4096 ]; then
+            reserve /build-root.img "$root_mb"
+            volumes+=("$(sudo losetup --find --show /build-root.img)")
+          fi
+          if $separate_mnt; then
+            mnt_mb=$(( $(free_mb /mnt) - 1024 ))
+            if [ "$mnt_mb" -gt 4096 ]; then
+              reserve /mnt/build-mnt.img "$mnt_mb"
+              volumes+=("$(sudo losetup --find --show /mnt/build-mnt.img)")
+            fi
+          fi
+          if [ "${#volumes[@]}" -eq 0 ]; then
+            echo "::error::The runner has no free disk space to build in."
+            exit 1
+          fi
+          sudo pvcreate --yes --force "${volumes[@]}" > /dev/null
+          sudo vgcreate --yes buildvg "${volumes[@]}" > /dev/null
           sudo lvcreate --yes --extents 100%FREE --name build buildvg > /dev/null
           sudo mkfs.ext4 -q -m 0 -E lazy_itable_init=1,lazy_journal_init=1,nodiscard \
             /dev/buildvg/build
           sudo mkdir -p "$BUILD_ROOT"
           sudo mount -o noatime /dev/buildvg/build "$BUILD_ROOT"
           sudo chown "$(id -u):$(id -g)" "$BUILD_ROOT"
-          echo "Disk space after clean-up:"
-          df -h / /mnt "$BUILD_ROOT"
+          # Temporary files from build tools go to the big volume too.
+          mkdir -p "$BUILD_ROOT/tmp"
+          echo "TMPDIR=$BUILD_ROOT/tmp" >> "$GITHUB_ENV"
+
+          echo "::group::Disk layout after clean-up"
+          df -h
           free -h
+          echo "::endgroup::"
+          size_gb=$(df --output=size -BG "$BUILD_ROOT" | tail -n 1 | tr -dc '0-9')
+          echo "::notice::Space to build in: ${size_gb} GB"
+          if [ "$size_gb" -lt 60 ]; then
+            echo "::error::Only ${size_gb} GB of space to build in; the Chromium source and build folder need about 65 GB."
+            exit 1
+          fi
 
       - name: Check out Thorium
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -143,6 +196,25 @@ jobs:
           echo "rev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "$DEPOT_TOOLS_DIR" >> "$GITHUB_PATH"
           echo "depot_tools at $(git rev-parse HEAD)"
+
+      - name: Download the previous stage's build folder
+        if: inputs.stage > 1
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.previous_state }}
+          path: ${{ env.BUILD_ROOT }}/state
+
+      - name: Unpack the previous stage's build folder
+        if: inputs.stage > 1
+        run: |
+          set -euo pipefail
+          # Unpacked before the source is downloaded, so the packed copy can
+          # be deleted first and both never take up space at the same time.
+          mkdir -p "$BUILD_ROOT/restore"
+          cat "$BUILD_ROOT"/state/out.tar.zst.* | zstd -d -T0 -q | tar -x -f - -C "$BUILD_ROOT/restore"
+          rm -rf "$BUILD_ROOT/state"
+          du -sh "$BUILD_ROOT/restore/$OUT_DIR"
+          df -h "$BUILD_ROOT"
 
       - name: Download the Chromium source for Thorium's version
         run: |
@@ -205,19 +277,12 @@ jobs:
           set -euo pipefail
           # Ninja rebuilds anything whose inputs are newer than its outputs.
           # The source was just downloaded again, so give every source file a
-          # fixed old date; the build folder restored next keeps its own dates
+          # fixed old date; the build folder put back next keeps its own dates
           # and Ninja carries on where the previous stage stopped.
           cd "$CR_DIR"
           find . -path "./out" -prune -o -exec touch -h -c -d '@946684800' {} +
 
-      - name: Download the previous stage's build folder
-        if: inputs.stage > 1
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ${{ inputs.previous_state }}
-          path: ${{ env.BUILD_ROOT }}/state
-
-      - name: Unpack the previous stage's build folder
+      - name: Put the previous stage's build folder back
         if: inputs.stage > 1
         env:
           PREVIOUS_REMAINING: ${{ inputs.previous_remaining }}
@@ -225,10 +290,9 @@ jobs:
           set -euo pipefail
           cd "$CR_DIR"
           rm -rf "$OUT_DIR"
-          cat "$BUILD_ROOT"/state/out.tar.zst.* | zstd -d -T0 -q | tar -x -f -
-          rm -rf "$BUILD_ROOT/state"
-          du -sh "$OUT_DIR"
-          df -h "$BUILD_ROOT"
+          mkdir -p "$(dirname "$OUT_DIR")"
+          mv "$BUILD_ROOT/restore/$OUT_DIR" "$OUT_DIR"
+          rm -rf "$BUILD_ROOT/restore"
 
           # Make sure Ninja really picks up where the last stage stopped. If it
           # wants to redo much more work than was left, the chain would never
@@ -330,6 +394,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$CR_DIR"
+          # The source is not needed again in this stage. If space is short,
+          # delete it first so the packed copy of the build folder fits.
+          if [ "$(df --output=avail -BG "$BUILD_ROOT" | tail -n 1 | tr -dc '0-9')" -lt 30 ]; then
+            echo "Low on space: deleting the source before packing."
+            find . -mindepth 1 -maxdepth 1 ! -name out -exec rm -rf {} +
+          fi
           mkdir -p "$BUILD_ROOT/state"
           tar --posix -c -f - "$OUT_DIR" \
             | zstd -T0 -3 -q \
