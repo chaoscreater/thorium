@@ -311,7 +311,10 @@ jobs:
       - name: Build
         id: build
         run: |
-          set -uo pipefail
+          # GitHub starts this script with "bash -e", which would end it the
+          # moment Ninja is stopped for time, before the progress is saved.
+          # Turn that off: this step checks Ninja's exit code itself.
+          set +e -uo pipefail
           cd "$CR_DIR"
           ninja_bin=third_party/ninja/ninja
           [ -x "$ninja_bin" ] || ninja_bin=ninja
