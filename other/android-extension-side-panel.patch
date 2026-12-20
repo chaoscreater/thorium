@@ -182,3 +182,543 @@ index 35dc1f1..cb9cfe1 100644
      @Nullable View getResizeHandleViewForTesting(@AnchorSide int side) {
          SideUiResizeHandler resizeHandler = mResizeHandlers.get(side);
          return resizeHandler == null ? null : resizeHandler.getHandleViewForTesting();
+diff --git a/chrome/browser/ui/side_panel/internal/android/BUILD.gn b/chrome/browser/ui/side_panel/internal/android/BUILD.gn
+index e6252dd..d5ffd65 100644
+--- a/chrome/browser/ui/side_panel/internal/android/BUILD.gn
++++ b/chrome/browser/ui/side_panel/internal/android/BUILD.gn
+@@ -83,6 +83,7 @@ android_resources("java_resources") {
+     "java/res/color-night/side_panel_container_bg_color.xml",
+     "java/res/color/side_panel_container_bg_color.xml",
+     "java/res/drawable/side_panel_inner_container_bg.xml",
++    "java/res/drawable/thorium_side_panel_move_side_24dp.xml",
+     "java/res/layout/side_panel_container.xml",
+     "java/res/layout/side_panel_dev_feature.xml",
+     "java/res/values/colors.xml",
+@@ -106,6 +107,7 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelCoordinatorAndroidBridge.java",
+     "java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelNativeBridgeSelector.java",
+     "java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelResizeManager.java",
++    "java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java",
+     "java/src/org/chromium/chrome/browser/ui/side_panel/WindowScopedSidePanelRegistryBridge.java",
+   ]
+ 
+diff --git a/chrome/browser/ui/side_panel/internal/android/java/res/drawable/thorium_side_panel_move_side_24dp.xml b/chrome/browser/ui/side_panel/internal/android/java/res/drawable/thorium_side_panel_move_side_24dp.xml
+new file mode 100644
+index 0000000..515afb2
+--- /dev/null
++++ b/chrome/browser/ui/side_panel/internal/android/java/res/drawable/thorium_side_panel_move_side_24dp.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Copyright 2026 The Chromium Authors and Alex313031
++  Use of this source code is governed by a BSD-style license that can be
++  found in the LICENSE file.
++-->
++
++<!-- Thorium: "swap left and right" icon (Material "swap_horiz") for the
++     side panel's move button. Tinted by the button. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M6.99,11L3,15l3.99,4v-3H14v-2H6.99v-3zM21,9l-3.99,-4v3H10v2h7.01v3L21,9z" />
++</vector>
+diff --git a/chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml b/chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml
+index 456f6f2..2564f53 100644
+--- a/chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml
++++ b/chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml
+@@ -13,8 +13,12 @@
+   common Views that can be shared among features.
+ 
+   The "layout_width" should be set programmatically, so it's 0dp here.
++
++  Thorium: the root is a FrameLayout that also lets the user swipe the
++  panel towards the window's edge to close it.
+ -->
+-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++<org.chromium.chrome.browser.ui.side_panel.ThoriumSidePanelSwipeLayout
++    xmlns:android="http://schemas.android.com/apk/res/android"
+     android:layout_width="0dp"
+     android:layout_height="match_parent"
+     android:padding="@dimen/side_ui_container_padding"
+@@ -60,6 +64,18 @@
+                 android:textAppearance=
+                     "@style/TextAppearance.TextLargeThick.Primary" />
+ 
++            <!-- Thorium: moves the side panel to the other side of the
++                 window. Shown and described from Java. -->
++            <ImageButton
++                android:id="@+id/thorium_side_panel_move_button"
++                android:layout_width="@dimen/side_panel_header_button_width"
++                android:layout_height="match_parent"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:scaleType="center"
++                android:src="@drawable/thorium_side_panel_move_side_24dp"
++                android:tint="@macro/default_icon_color"
++                android:visibility="gone" />
++
+             <!-- Close button
+                  It fills the header's height and is wider than its icon, for
+                  a larger touch target. The icon is centered, so its spacing
+@@ -91,4 +107,4 @@
+ 
+     </LinearLayout>
+ 
+-</FrameLayout>
++</org.chromium.chrome.browser.ui.side_panel.ThoriumSidePanelSwipeLayout>
+diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
+index 60bc2a7..48c64c4 100644
+--- a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
++++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
+@@ -28,6 +28,7 @@ import androidx.annotation.StringRes;
+ import androidx.annotation.VisibleForTesting;
+ import androidx.core.view.ViewCompat;
+ 
++import org.chromium.base.ContextUtils;
+ import org.chromium.base.MathUtils;
+ import org.chromium.base.ThreadUtils;
+ import org.chromium.build.BuildConfig;
+@@ -51,6 +52,7 @@ import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+ import org.chromium.components.thinwebview.ThinWebView;
+ import org.chromium.ui.accessibility.AccessibilityState;
+ import org.chromium.ui.base.ActivityWindowAndroid;
++import org.chromium.ui.base.DeviceFormFactor;
+ import org.chromium.ui.base.ViewUtils;
+ 
+ /** Implementation of {@link SidePanelContainerCoordinator}. */
+@@ -61,6 +63,9 @@ final class SidePanelContainerCoordinatorImpl
+ 
+     private static final @AnchorSide int SIDE_PANEL_DEFAULT_ANCHOR_SIDE = AnchorSide.RIGHT;
+ 
++    /** Thorium: remembers whether the user moved the side panel to the left side. */
++    private static final String PREF_THORIUM_SIDE_PANEL_ON_LEFT = "thorium_side_panel_on_left";
++
+     private final FrameLayout mContainerView;
+     private final LinearLayout mInnerContainerView;
+     private final SidePanelNativeBridgeSelector mNativeBridgeSelector;
+@@ -104,6 +109,18 @@ final class SidePanelContainerCoordinatorImpl
+     private boolean mIsContentReplacementPausedForTesting;
+     private boolean mSimulateAutoCloseConditionForTesting;
+ 
++    /** Thorium: whether the user can move the side panel between the left and right sides. */
++    private final boolean mCanMoveSide;
++
++    /** Thorium: the side of the window the side panel is currently attached to. */
++    private @AnchorSide int mAnchorSide;
++
++    /** Thorium: whether {@link #moveToOtherSide()} is running. */
++    private boolean mIsMovingSide;
++
++    /** Thorium: whether the panel reports it can't be shown while moving to the other side. */
++    private boolean mIsHiddenForSideMove;
++
+     SidePanelContainerCoordinatorImpl(
+             ActivityWindowAndroid windowAndroid,
+             SideUiCoordinator sideUiCoordinator,
+@@ -127,6 +144,31 @@ final class SidePanelContainerCoordinatorImpl
+         mIncognitoStateProvider = incognitoStateProvider;
+         mResizeManager =
+                 new SidePanelResizeManager(activity, this::getContentViewToPinDuringResize);
++
++        // Thorium: on phones, the side panel can be moved to either side of the window. Tablets
++        // keep the upstream right side, since vertical tabs can use the left side there.
++        mCanMoveSide = !DeviceFormFactor.isNonMultiDisplayContextOnTablet(activity);
++        mAnchorSide =
++                mCanMoveSide
++                                && ContextUtils.getAppSharedPreferences()
++                                        .getBoolean(PREF_THORIUM_SIDE_PANEL_ON_LEFT, false)
++                        ? AnchorSide.LEFT
++                        : SIDE_PANEL_DEFAULT_ANCHOR_SIDE;
++
++        // Thorium: swiping the panel towards the edge it's attached to closes it.
++        ((ThoriumSidePanelSwipeLayout) mContainerView)
++                .setDelegate(
++                        new ThoriumSidePanelSwipeLayout.Delegate() {
++                            @Override
++                            public int getCloseDirection() {
++                                return mAnchorSide == AnchorSide.RIGHT ? 1 : -1;
++                            }
++
++                            @Override
++                            public void onSwipedToClose() {
++                                closePanelFromSwipe();
++                            }
++                        });
+     }
+ 
+     ///////////////////////////////////////////////////////////////////////////////////////////////
+@@ -137,7 +179,15 @@ final class SidePanelContainerCoordinatorImpl
+     public void init() {
+         log(TAG, "init");
+         ThreadUtils.assertOnUiThread();
+-        mSideUiCoordinator.registerSideUiContainer(this);
++        try {
++            mSideUiCoordinator.registerSideUiContainer(this);
++        } catch (IllegalArgumentException e) {
++            // Thorium: another side UI already uses the side the user picked. Fall back to the
++            // upstream side rather than failing.
++            if (mAnchorSide == SIDE_PANEL_DEFAULT_ANCHOR_SIDE) throw e;
++            mAnchorSide = SIDE_PANEL_DEFAULT_ANCHOR_SIDE;
++            mSideUiCoordinator.registerSideUiContainer(this);
++        }
+         mIncognitoStateProvider.addIncognitoStateObserverAndTrigger(this);
+         mNativeBridgeSelector.init();
+     }
+@@ -460,7 +510,7 @@ final class SidePanelContainerCoordinatorImpl
+     public int getAnchorSide() {
+         log(TAG, "getAnchorSide");
+         ThreadUtils.assertOnUiThread();
+-        return SIDE_PANEL_DEFAULT_ANCHOR_SIDE;
++        return mAnchorSide;
+     }
+ 
+     @Override
+@@ -469,7 +519,9 @@ final class SidePanelContainerCoordinatorImpl
+         log(TAG, "determineShowableSize", availableWidth, windowWidth, isFullscreen);
+         ThreadUtils.assertOnUiThread();
+ 
+-        if (mSimulateAutoCloseConditionForTesting) {
++        // Thorium: while moving to the other side, report that the panel can't be shown, so it is
++        // auto-closed and later auto-restored with the same content. See #moveToOtherSide().
++        if (mSimulateAutoCloseConditionForTesting || mIsHiddenForSideMove) {
+             return new SideUiSize(0, HeightType.NOT_APPLICABLE);
+         }
+ 
+@@ -835,6 +887,8 @@ final class SidePanelContainerCoordinatorImpl
+                         : SemanticColorUtils.getDefaultTextColor(context));
+         ImageButton closeButton = mContainerView.findViewById(R.id.side_panel_close_button);
+         closeButton.setImageTintList(ChromeColors.getPrimaryIconTint(context, isIncognito));
++        ImageButton moveButton = mContainerView.findViewById(R.id.thorium_side_panel_move_button);
++        moveButton.setImageTintList(ChromeColors.getPrimaryIconTint(context, isIncognito));
+     }
+ 
+     private void configureHeader(SidePanelContent content) {
+@@ -857,11 +911,76 @@ final class SidePanelContainerCoordinatorImpl
+                                                     mNativeBridgeSelector
+                                                             .getCurrentCoordinatorBridge())
+                                             .closePanel(/* suppressAnimations= */ false));
++
++            // Thorium: the button that moves the panel to the other side of the window.
++            ImageButton moveButton =
++                    mContainerView.findViewById(R.id.thorium_side_panel_move_button);
++            moveButton.setVisibility(mCanMoveSide ? View.VISIBLE : View.GONE);
++            moveButton.setContentDescription(
++                    mAnchorSide == AnchorSide.RIGHT
++                            ? "Move side panel to the left"
++                            : "Move side panel to the right");
++            moveButton.setOnClickListener(v -> moveToOtherSide());
+         }
+         View headerView = mContainerView.findViewById(R.id.side_panel_header);
+         headerView.setVisibility(vis);
+     }
+ 
++    /**
++     * Thorium: moves the open side panel to the other side of the window and remembers the choice.
++     *
++     * <p>This reuses the side UI framework's auto-close and auto-restore, which normally run when
++     * the window becomes too narrow for the panel and wide enough again: the panel reports that it
++     * can't be shown, so it is closed and the native side remembers its content. While closed, it
++     * is registered on the other side. It then reports that it can be shown again, so the native
++     * side shows the same content there.
++     */
++    private void moveToOtherSide() {
++        ThreadUtils.assertOnUiThread();
++        if (!mCanMoveSide || mIsMovingSide || mCurrentContent == null) return;
++        mIsMovingSide = true;
++
++        // 1. Close the panel, keeping its content to show again.
++        mIsHiddenForSideMove = true;
++        mSideUiCoordinator.updateUi(UiUpdateRequest.getThoriumSideChangeRequest());
++
++        // 2. Attach the closed panel to the other side. If it didn't close (it is still in the
++        // window), leave it where it is: moving an attached panel isn't supported.
++        if (mContainerView.getParent() == null) {
++            @AnchorSide int oldSide = mAnchorSide;
++            mSideUiCoordinator.unregisterSideUiContainer(this);
++            mAnchorSide = oldSide == AnchorSide.RIGHT ? AnchorSide.LEFT : AnchorSide.RIGHT;
++            try {
++                mSideUiCoordinator.registerSideUiContainer(this);
++            } catch (IllegalArgumentException e) {
++                // Another side UI already uses the other side, so stay where the panel was.
++                mAnchorSide = oldSide;
++                mSideUiCoordinator.registerSideUiContainer(this);
++            }
++        }
++
++        // 3. Show the panel again on its new side.
++        mIsHiddenForSideMove = false;
++        mSideUiCoordinator.updateUi(UiUpdateRequest.getThoriumSideChangeRequest());
++
++        ContextUtils.getAppSharedPreferences()
++                .edit()
++                .putBoolean(PREF_THORIUM_SIDE_PANEL_ON_LEFT, mAnchorSide == AnchorSide.LEFT)
++                .apply();
++        mIsMovingSide = false;
++    }
++
++    /** Thorium: closes the side panel after the user swiped it towards the window's edge. */
++    private void closePanelFromSwipe() {
++        ThreadUtils.assertOnUiThread();
++        if (mIsMovingSide || mCurrentContent == null) return;
++        @Nullable SidePanelCoordinatorAndroidBridge bridge =
++                mNativeBridgeSelector.getCurrentCoordinatorBridge();
++        if (bridge == null) return;
++        // The panel already slid away with the finger, so don't animate it again.
++        bridge.closePanel(/* suppressAnimations= */ true);
++    }
++
+     private void completePendingContentReplacementInternal() {
+         if (mPendingReplaceRunnable != null) {
+             mPendingReplaceRunnable.run();
+diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java
+new file mode 100644
+index 0000000..812f5d7
+--- /dev/null
++++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java
+@@ -0,0 +1,216 @@
++// Copyright 2026 The Chromium Authors and Alex313031
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.ui.side_panel;
++
++import android.content.Context;
++import android.util.AttributeSet;
++import android.view.MotionEvent;
++import android.view.VelocityTracker;
++import android.view.View;
++import android.view.ViewConfiguration;
++import android.view.ViewParent;
++import android.widget.FrameLayout;
++
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++/**
++ * Thorium: the root View of the side panel container. Lets the user close the side panel by
++ * swiping it towards the edge of the window it is attached to.
++ *
++ * <p>Touches are watched in {@link #dispatchTouchEvent} rather than {@link
++ * #onInterceptTouchEvent}, so the swipe also works over web content (such as an extension's side
++ * panel page), which can ask its parents not to intercept its touches. Once a touch is clearly a
++ * horizontal swipe towards the edge, the content gets a cancel event and the panel follows the
++ * finger. Letting go after dragging it far enough, or flinging it, closes the panel. Otherwise it
++ * slides back. Vertical scrolling and swipes away from the edge are left to the content.
++ */
++@NullMarked
++public class ThoriumSidePanelSwipeLayout extends FrameLayout {
++    /** Tells this layout which way the panel closes, and closes it. */
++    interface Delegate {
++        /** Returns 1 if the panel is attached to the right edge of the window, -1 if the left. */
++        int getCloseDirection();
++
++        /** Called when a swipe should close the side panel. */
++        void onSwipedToClose();
++    }
++
++    /** Share of the panel's width a slow swipe must cover to close the panel. */
++    private static final float CLOSE_DISTANCE_RATIO = 0.35f;
++
++    /** How long the panel takes to slide back when a swipe doesn't close it. */
++    private static final long SETTLE_DURATION_MS = 150;
++
++    private final int mTouchSlop;
++    private final int mMinFlingVelocity;
++
++    private @Nullable Delegate mDelegate;
++    private @Nullable VelocityTracker mVelocityTracker;
++    private float mDownX;
++    private float mDownY;
++    private float mSwipeStartX;
++    private int mDirection;
++    private boolean mIsTracking;
++    private boolean mIsSwiping;
++
++    public ThoriumSidePanelSwipeLayout(Context context) {
++        this(context, null);
++    }
++
++    public ThoriumSidePanelSwipeLayout(Context context, @Nullable AttributeSet attrs) {
++        super(context, attrs);
++        ViewConfiguration configuration = ViewConfiguration.get(context);
++        mTouchSlop = configuration.getScaledTouchSlop();
++        // A deliberate flick, well above the system's minimum fling speed.
++        mMinFlingVelocity = configuration.getScaledMinimumFlingVelocity() * 8;
++    }
++
++    /** Sets the {@link Delegate}. Swiping is off without one. */
++    void setDelegate(@Nullable Delegate delegate) {
++        mDelegate = delegate;
++        if (delegate == null) endSwipe(/* animate= */ false);
++    }
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        Delegate delegate = mDelegate;
++        if (delegate == null) return super.dispatchTouchEvent(event);
++
++        switch (event.getActionMasked()) {
++            case MotionEvent.ACTION_DOWN:
++                endSwipe(/* animate= */ false);
++                mDownX = event.getX();
++                mDownY = event.getY();
++                mDirection = delegate.getCloseDirection();
++                mIsTracking = true;
++                VelocityTracker velocityTracker = VelocityTracker.obtain();
++                velocityTracker.addMovement(event);
++                mVelocityTracker = velocityTracker;
++                break;
++            case MotionEvent.ACTION_POINTER_DOWN:
++                // Once the panel is following the finger, keep the gesture until it ends.
++                if (mIsSwiping) return true;
++                // A second finger means something like pinch-zoom, not a swipe.
++                mIsTracking = false;
++                break;
++            case MotionEvent.ACTION_MOVE:
++                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
++                if (mIsTracking && !mIsSwiping) maybeStartSwiping(event);
++                if (mIsSwiping) {
++                    followFinger(event);
++                    return true;
++                }
++                break;
++            case MotionEvent.ACTION_UP:
++                if (mIsSwiping) {
++                    if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
++                    finishSwipe();
++                    return true;
++                }
++                stopTracking();
++                break;
++            case MotionEvent.ACTION_CANCEL:
++                if (mIsSwiping) {
++                    endSwipe(/* animate= */ true);
++                    return true;
++                }
++                stopTracking();
++                break;
++            default:
++                if (mIsSwiping) return true;
++                break;
++        }
++        return super.dispatchTouchEvent(event);
++    }
++
++    private void maybeStartSwiping(MotionEvent event) {
++        // Positive when moving towards the edge the panel is attached to.
++        float towardsEdge = (event.getX() - mDownX) * mDirection;
++        float vertical = Math.abs(event.getY() - mDownY);
++        if (towardsEdge > mTouchSlop * 2 && towardsEdge > vertical * 2) {
++            mIsSwiping = true;
++            mSwipeStartX = event.getX();
++
++            // The touch now belongs to the swipe: tell the content to drop it.
++            MotionEvent cancel = MotionEvent.obtain(event);
++            cancel.setAction(MotionEvent.ACTION_CANCEL);
++            super.dispatchTouchEvent(cancel);
++            cancel.recycle();
++
++            ViewParent parent = getParent();
++            if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
++        } else if (vertical > mTouchSlop * 2 || -towardsEdge > mTouchSlop * 2) {
++            // Scrolling, or a swipe away from the edge: leave this touch to the content.
++            mIsTracking = false;
++        }
++    }
++
++    private void followFinger(MotionEvent event) {
++        View panel = getSwipedView();
++        if (panel == null) return;
++        float offset = Math.max(0f, (event.getX() - mSwipeStartX) * mDirection);
++        panel.setTranslationX(offset * mDirection);
++    }
++
++    private void finishSwipe() {
++        View panel = getSwipedView();
++        float offset = panel != null ? Math.abs(panel.getTranslationX()) : 0f;
++        float velocity = 0f;
++        if (mVelocityTracker != null) {
++            mVelocityTracker.computeCurrentVelocity(/* units= */ 1000);
++            velocity = mVelocityTracker.getXVelocity() * mDirection;
++        }
++        boolean shouldClose =
++                offset > getWidth() * CLOSE_DISTANCE_RATIO
++                        || (velocity > mMinFlingVelocity && offset > mTouchSlop);
++        if (!shouldClose) {
++            endSwipe(/* animate= */ true);
++            return;
++        }
++
++        mIsSwiping = false;
++        stopTracking();
++        // Close after this touch event has been handled, as a click would, since closing the
++        // panel removes this View from the window.
++        post(
++                () -> {
++                    Delegate delegate = mDelegate;
++                    if (delegate != null) delegate.onSwipedToClose();
++                    View swipedView = getSwipedView();
++                    if (swipedView != null) {
++                        swipedView.animate().cancel();
++                        swipedView.setTranslationX(0f);
++                    }
++                });
++    }
++
++    /** Stops any swipe in progress and puts the panel back in place. */
++    private void endSwipe(boolean animate) {
++        mIsSwiping = false;
++        stopTracking();
++        View panel = getSwipedView();
++        if (panel == null) return;
++        panel.animate().cancel();
++        if (animate && panel.getTranslationX() != 0f) {
++            panel.animate().translationX(0f).setDuration(SETTLE_DURATION_MS).start();
++        } else {
++            panel.setTranslationX(0f);
++        }
++    }
++
++    private void stopTracking() {
++        mIsTracking = false;
++        if (mVelocityTracker != null) {
++            mVelocityTracker.recycle();
++            mVelocityTracker = null;
++        }
++    }
++
++    /** Returns the View that follows the finger: the panel's rounded inner container. */
++    private @Nullable View getSwipedView() {
++        return getChildCount() > 0 ? getChildAt(0) : null;
++    }
++}
+diff --git a/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java b/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java
+index 92b62ae..4b6d654 100644
+--- a/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java
++++ b/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java
+@@ -233,6 +233,22 @@ public interface SideUiCoordinator extends SideUiStateProvider {
+             mUpdateReason = updateReason;
+         }
+ 
++        /**
++         * Thorium: returns a {@link UiUpdateRequest} for moving a {@link SideUiContainer} to the
++         * other side of the window.
++         *
++         * <p>Like an Android {@link android.content.res.Configuration} change, it has no
++         * originating {@link SideUiContainer}, so a container that becomes unable (or able) to show
++         * is auto-closed (or auto-restored) rather than simply closed (or opened). Animations are
++         * suppressed.
++         */
++        public static UiUpdateRequest getThoriumSideChangeRequest() {
++            return new UiUpdateRequest(
++                    /* sideUiId= */ null,
++                    /* suppressAnimations= */ true,
++                    UpdateReason.ANDROID_CONFIGURATION_CHANGED);
++        }
++
+         /**
+          * Returns a {@link UiUpdateRequest} for tests, attributed to {@link
+          * SideUiId#SIDE_UI_FOR_TESTING_HIGH_PRIORITY}.

@@ -254,6 +254,10 @@ jobs:
             'updateAnchorContainerBottomMargins()'
           check chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java \
             'isThoriumBottomAddressBarOnNtp('
+          check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
+            'moveToOtherSide()'
+          check chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml \
+            'ThoriumSidePanelSwipeLayout'
           check chrome/browser/extensions/user_script_listener.cc \
             'kMaxStartupScriptWait'
           exit "$fail"
@@ -357,7 +361,8 @@ jobs:
               ../../chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java^ \
               ../../chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java^ \
-              ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^
+              ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
+              ../../chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java^
             rc=$?
             if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ]; then
               if tail -n 20 "$log" | grep --quiet "unknown target"; then
