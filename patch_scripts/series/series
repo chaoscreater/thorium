@@ -188,6 +188,7 @@ other/enable-android-devtools-frontend.patch
 other/android-extensions-opt-in-ui.patch
 other/developer-crx-installation.patch
 other/android-extension-side-panel.patch
+other/android-bottom-address-bar-ntp.patch
 other/android-extension-startup-script-wait.patch
 
 # 90 - Windows GDI text rendering and native font fallbacks (default off).

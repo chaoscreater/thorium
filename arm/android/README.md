@@ -147,8 +147,9 @@ the workflow runs up to ten stages one after another
 applies Thorium, restores the previous stage's half-finished `out/thorium`
 directory, builds for about five hours, and uploads `out/thorium` for the
 next stage. Expect the whole run to take most of a day. The first stage
-compiles the files changed by the Android side panel and startup patches
-first, so a compile error in them is reported within about the first hour.
+compiles the files changed by the Android side panel, startup and bottom
+address bar patches first, so a compile error in them is reported within
+the first hour or two.
 
 The finished APK is attached to the run as the `thorium-android-arm64`
 artifact for 30 days. If a stage fails for a passing reason, such as a

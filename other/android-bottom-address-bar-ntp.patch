@@ -1,0 +1,63 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
+index fe4dc1a..7bbfad9 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
+@@ -92,6 +92,8 @@ import org.chromium.chrome.browser.tab.TabSelectionType;
+ import org.chromium.chrome.browser.tab_ui.InvalidationAwareThumbnailProvider;
+ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+ import org.chromium.chrome.browser.tasks.HomeSurfaceTracker;
++import org.chromium.chrome.browser.toolbar.ToolbarPositionController;
++import org.chromium.chrome.browser.toolbar.settings.AddressBarPreference;
+ import org.chromium.chrome.browser.toolbar.top.Toolbar;
+ import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
+ import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+@@ -278,6 +280,9 @@ public class NewTabPage
+         @Override
+         public boolean isLocationBarShownInNtp() {
+             if (mIsDestroyed) return false;
++            // Thorium: with the address bar at the bottom, the toolbar keeps showing its own
++            // address bar on the NTP instead of handing over to the NTP's search box.
++            if (isThoriumBottomAddressBarOnNtp(mActivity)) return false;
+             return isInSingleUrlBarMode() && !mNewTabPageCoordinator.urlFocusAnimationsDisabled();
+         }
+ 
+@@ -875,6 +880,22 @@ public class NewTabPage
+         return !isLff;
+     }
+ 
++    /**
++     * Thorium: returns whether the user has put the address bar at the bottom of the screen.
++     *
++     * <p>Upstream moves the toolbar back to the top on the NTP, where the NTP's search box takes
++     * the place of the address bar. When the user picked the bottom address bar, Thorium keeps
++     * the whole toolbar (address bar and buttons) at the bottom on the NTP as well, like on every
++     * other page. The NTP's own search box stays where it is.
++     *
++     * @param context The {@link Context} used to check whether the address bar can be moved.
++     */
++    public static boolean isThoriumBottomAddressBarOnNtp(Context context) {
++        return ToolbarPositionController.isToolbarPositionCustomizationEnabled(
++                        context, /* isCustomTab= */ false)
++                && !AddressBarPreference.isToolbarConfiguredToShowOnTop();
++    }
++
+     /**
+      * Update the margins for the content when browser controls constraints or bottom control height
+      * are changed.
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index 7b34193..7865caa 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -3833,7 +3833,11 @@ public class ToolbarManager
+     private void checkIfNtpShowingWithNoPendingLoad() {
+         boolean isNtpUrl = UrlUtilities.isNtpUrl(mLocationBarModel.getCurrentGurl());
+         if (isNtpUrl && getNewTabPageForCurrentTab() != null) {
+-            mIsNtpWithFakeboxShowingSupplier.set(NewTabPage.isInSingleUrlBarMode(mIsTablet));
++            // Thorium: with the address bar at the bottom, the NTP doesn't take over the address
++            // bar, so the toolbar can stay at the bottom on the NTP.
++            mIsNtpWithFakeboxShowingSupplier.set(
++                    NewTabPage.isInSingleUrlBarMode(mIsTablet)
++                            && !NewTabPage.isThoriumBottomAddressBarOnNtp(mActivity));
+         } else {
+             mIsNtpWithFakeboxShowingSupplier.set(false);
+             maybeShowBottomToolbarIph();
