@@ -258,6 +258,8 @@ jobs:
             'moveToOtherSide()'
           check chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml \
             'ThoriumSidePanelSwipeLayout'
+          check chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java \
+            'closeThoriumPanelIfShowing()'
           check chrome/browser/extensions/user_script_listener.cc \
             'kMaxStartupScriptWait'
           exit "$fail"
@@ -362,6 +364,7 @@ jobs:
               ../../chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
+              ../../chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java^ \
               ../../chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java^
             rc=$?
             if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ]; then

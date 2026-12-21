@@ -182,6 +182,64 @@ index 35dc1f1..cb9cfe1 100644
      @Nullable View getResizeHandleViewForTesting(@AnchorSide int side) {
          SideUiResizeHandler resizeHandler = mResizeHandlers.get(side);
          return resizeHandler == null ? null : resizeHandler.getHandleViewForTesting();
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
+index 703e684..c612b11 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
+@@ -1366,6 +1366,15 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
+                                 if (tab.canGoBack()) {
+                                     return ActionType.NAVIGATE_BACK;
+                                 }
++                                // Thorium: while the side panel is showing, a back swipe on a
++                                // page with nothing to go back to closes the side panel (see
++                                // onBackGesture()), never the tab or Thorium. NAVIGATE_BACK shows
++                                // a plain arrow, without "Close tab" or "Close Thorium".
++                                SidePanelContainerCoordinator sidePanel =
++                                        mSidePanelContainerCoordinator;
++                                if (sidePanel != null && sidePanel.isThoriumPanelShowing()) {
++                                    return ActionType.NAVIGATE_BACK;
++                                }
+                                 // On desktop Android, back actions should not close tabs or
+                                 // minimize the Chrome app.
+                                 if (ChromeFeatureList.sBackGestureReflectsDesktopBehavior
+@@ -1378,6 +1387,14 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
+ 
+                             @Override
+                             public void onBackGesture(Tab tab) {
++                                // Thorium: see getBackActionType().
++                                SidePanelContainerCoordinator sidePanel =
++                                        mSidePanelContainerCoordinator;
++                                if (!tab.canGoBack()
++                                        && sidePanel != null
++                                        && sidePanel.closeThoriumPanelIfShowing()) {
++                                    return;
++                                }
+                                 // Back navigation gesture performs only history navigation or
+                                 // closing the current tab/chrome. Other actions back button can do
+                                 // is not considered.
+diff --git a/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java b/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
+index b0272eb..fa84f5b 100644
+--- a/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
++++ b/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
+@@ -67,4 +67,18 @@ public interface SidePanelContainerCoordinator {
+ 
+     /** Destroys all objects owned by this coordinator. */
+     void destroy();
++
++    /** Thorium: returns whether the side panel is showing. */
++    default boolean isThoriumPanelShowing() {
++        return false;
++    }
++
++    /**
++     * Thorium: closes the side panel if it is showing, as its close button does.
++     *
++     * @return Whether the side panel was showing and is now closing.
++     */
++    default boolean closeThoriumPanelIfShowing() {
++        return false;
++    }
+ }
 diff --git a/chrome/browser/ui/side_panel/internal/android/BUILD.gn b/chrome/browser/ui/side_panel/internal/android/BUILD.gn
 index e6252dd..d5ffd65 100644
 --- a/chrome/browser/ui/side_panel/internal/android/BUILD.gn
@@ -270,7 +328,7 @@ index 456f6f2..2564f53 100644
 -</FrameLayout>
 +</org.chromium.chrome.browser.ui.side_panel.ThoriumSidePanelSwipeLayout>
 diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
-index 60bc2a7..48c64c4 100644
+index 60bc2a7..951861d 100644
 --- a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 +++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 @@ -28,6 +28,7 @@ import androidx.annotation.StringRes;
@@ -367,7 +425,25 @@ index 60bc2a7..48c64c4 100644
          mIncognitoStateProvider.addIncognitoStateObserverAndTrigger(this);
          mNativeBridgeSelector.init();
      }
-@@ -460,7 +510,7 @@ final class SidePanelContainerCoordinatorImpl
+@@ -331,6 +381,17 @@ final class SidePanelContainerCoordinatorImpl
+         return mCurrentContent != null ? mCurrentContent.mView : null;
+     }
+ 
++    @Override
++    public boolean isThoriumPanelShowing() {
++        ThreadUtils.assertOnUiThread();
++        return mCurrentContent != null && mContainerView.getParent() != null;
++    }
++
++    @Override
++    public boolean closeThoriumPanelIfShowing() {
++        return closeShowingPanel(/* suppressAnimations= */ false);
++    }
++
+     @Override
+     public void destroy() {
+         log(TAG, "destroy");
+@@ -460,7 +521,7 @@ final class SidePanelContainerCoordinatorImpl
      public int getAnchorSide() {
          log(TAG, "getAnchorSide");
          ThreadUtils.assertOnUiThread();
@@ -376,7 +452,7 @@ index 60bc2a7..48c64c4 100644
      }
  
      @Override
-@@ -469,7 +519,9 @@ final class SidePanelContainerCoordinatorImpl
+@@ -469,7 +530,9 @@ final class SidePanelContainerCoordinatorImpl
          log(TAG, "determineShowableSize", availableWidth, windowWidth, isFullscreen);
          ThreadUtils.assertOnUiThread();
  
@@ -387,7 +463,7 @@ index 60bc2a7..48c64c4 100644
              return new SideUiSize(0, HeightType.NOT_APPLICABLE);
          }
  
-@@ -835,6 +887,8 @@ final class SidePanelContainerCoordinatorImpl
+@@ -835,6 +898,8 @@ final class SidePanelContainerCoordinatorImpl
                          : SemanticColorUtils.getDefaultTextColor(context));
          ImageButton closeButton = mContainerView.findViewById(R.id.side_panel_close_button);
          closeButton.setImageTintList(ChromeColors.getPrimaryIconTint(context, isIncognito));
@@ -396,7 +472,7 @@ index 60bc2a7..48c64c4 100644
      }
  
      private void configureHeader(SidePanelContent content) {
-@@ -857,11 +911,76 @@ final class SidePanelContainerCoordinatorImpl
+@@ -857,11 +922,86 @@ final class SidePanelContainerCoordinatorImpl
                                                      mNativeBridgeSelector
                                                              .getCurrentCoordinatorBridge())
                                              .closePanel(/* suppressAnimations= */ false));
@@ -461,13 +537,23 @@ index 60bc2a7..48c64c4 100644
 +
 +    /** Thorium: closes the side panel after the user swiped it towards the window's edge. */
 +    private void closePanelFromSwipe() {
++        // The panel already slid away with the finger, so don't animate it again.
++        closeShowingPanel(/* suppressAnimations= */ true);
++    }
++
++    /**
++     * Thorium: closes the side panel if it is showing, as its close button does.
++     *
++     * @return Whether the side panel was showing and is now closing.
++     */
++    private boolean closeShowingPanel(boolean suppressAnimations) {
 +        ThreadUtils.assertOnUiThread();
-+        if (mIsMovingSide || mCurrentContent == null) return;
++        if (mIsMovingSide || !isThoriumPanelShowing()) return false;
 +        @Nullable SidePanelCoordinatorAndroidBridge bridge =
 +                mNativeBridgeSelector.getCurrentCoordinatorBridge();
-+        if (bridge == null) return;
-+        // The panel already slid away with the finger, so don't animate it again.
-+        bridge.closePanel(/* suppressAnimations= */ true);
++        if (bridge == null) return false;
++        bridge.closePanel(suppressAnimations);
++        return true;
 +    }
 +
      private void completePendingContentReplacementInternal() {
@@ -475,10 +561,10 @@ index 60bc2a7..48c64c4 100644
              mPendingReplaceRunnable.run();
 diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java
 new file mode 100644
-index 0000000..812f5d7
+index 0000000..555abd4
 --- /dev/null
 +++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,231 @@
 +// Copyright 2026 The Chromium Authors and Alex313031
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -507,6 +593,9 @@ index 0000000..812f5d7
 + * horizontal swipe towards the edge, the content gets a cancel event and the panel follows the
 + * finger. Letting go after dragging it far enough, or flinging it, closes the panel. Otherwise it
 + * slides back. Vertical scrolling and swipes away from the edge are left to the content.
++ *
++ * <p>Touches that start on the panel always stay with it, so they never reach the web page
++ * underneath it (see {@link #dispatchToContent}).
 + */
 +@NullMarked
 +public class ThoriumSidePanelSwipeLayout extends FrameLayout {
@@ -558,7 +647,7 @@ index 0000000..812f5d7
 +    @Override
 +    public boolean dispatchTouchEvent(MotionEvent event) {
 +        Delegate delegate = mDelegate;
-+        if (delegate == null) return super.dispatchTouchEvent(event);
++        if (delegate == null) return dispatchToContent(event);
 +
 +        switch (event.getActionMasked()) {
 +            case MotionEvent.ACTION_DOWN:
@@ -604,7 +693,19 @@ index 0000000..812f5d7
 +                if (mIsSwiping) return true;
 +                break;
 +        }
-+        return super.dispatchTouchEvent(event);
++        return dispatchToContent(event);
++    }
++
++    /**
++     * Passes a touch event to the panel's content, and keeps every touch that starts on the panel.
++     *
++     * <p>Parts of the panel that don't react to touch, such as its title or the space around its
++     * page, would otherwise let the touch fall through to the web page underneath the panel. There,
++     * a sideways swipe is the page's edge-swipe "back" gesture, which can close Thorium.
++     */
++    private boolean dispatchToContent(MotionEvent event) {
++        boolean handled = super.dispatchTouchEvent(event);
++        return handled || event.getActionMasked() == MotionEvent.ACTION_DOWN;
 +    }
 +
 +    private void maybeStartSwiping(MotionEvent event) {
