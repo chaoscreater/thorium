@@ -182,63 +182,185 @@ index 35dc1f1..cb9cfe1 100644
      @Nullable View getResizeHandleViewForTesting(@AnchorSide int side) {
          SideUiResizeHandler resizeHandler = mResizeHandlers.get(side);
          return resizeHandler == null ? null : resizeHandler.getHandleViewForTesting();
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/BackActionDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/BackActionDelegate.java
+index ccbc47e..8473b36 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/BackActionDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/BackActionDelegate.java
+@@ -57,4 +57,20 @@ public interface BackActionDelegate {
+      * right after this method is called.
+      */
+     default void onGestureHandled() {}
++
++    /**
++     * Thorium: returns whether a swipe from the window's edge can open the side panel, that is
++     * when it is closed and there is a side panel to open.
++     */
++    default boolean canOpenThoriumSidePanel() {
++        return false;
++    }
++
++    /** Thorium: returns whether the side panel is attached to the left side of the window. */
++    default boolean isThoriumSidePanelOnLeft() {
++        return false;
++    }
++
++    /** Thorium: opens the side panel, after a swipe from the window's edge. */
++    default void openThoriumSidePanel() {}
+ }
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java b/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java
+index b016a9d..e1c16e7 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java
+@@ -126,6 +126,12 @@ class NavigationHandler implements TouchEventObserver {
+ 
+     private @TriggerUiCallSource int mTriggerUiCallSource;
+ 
++    // Thorium: whether the current swipe will open the side panel. See triggerUi().
++    private boolean mThoriumOpensSidePanel;
++
++    // Thorium: edge swipes only open the side panel, and never navigate. See navigate().
++    private static final boolean THORIUM_EDGE_SWIPES_ONLY_OPEN_SIDE_PANEL = true;
++
+     private int mIncorrectEdgeSwipeCount;
+     private boolean mBackGestureForTabHistoryInProgress;
+     private boolean mStartNavDuringOngoingGesture;
+@@ -278,12 +284,16 @@ class NavigationHandler implements TouchEventObserver {
+         }
+ 
+         if (mState == GestureState.STARTED) {
+-            if (shouldTriggerUi(startX, distanceX, distanceY)) {
+-                triggerUi(
+-                        distanceX > 0
+-                                ? BackGestureEventSwipeEdge.RIGHT
+-                                : BackGestureEventSwipeEdge.LEFT,
+-                        TriggerUiCallSource.ON_SCROLL);
++            @BackGestureEventSwipeEdge
++            int edge = distanceX > 0 ? BackGestureEventSwipeEdge.RIGHT : BackGestureEventSwipeEdge.LEFT;
++            // Thorium: only a swipe that moves away from the edge it started at counts, so a swipe
++            // from the left edge towards the left can't open a side panel on the right.
++            boolean startedAtEdge =
++                    edge == BackGestureEventSwipeEdge.LEFT
++                            ? startX < mParentView.getWidth() / 2f
++                            : startX > mParentView.getWidth() / 2f;
++            if (startedAtEdge && shouldTriggerUi(startX, distanceX, distanceY)) {
++                triggerUi(edge, TriggerUiCallSource.ON_SCROLL);
+             }
+             if (!isActive()) mState = GestureState.NONE;
+         }
+@@ -341,6 +351,39 @@ class NavigationHandler implements TouchEventObserver {
+ 
+         mInitiatingEdge = initiatingEdge;
+ 
++        // Thorium: edge swipes only open the side panel. They never go back or forward, close the
++        // tab or close Thorium. A swipe from the edge the closed side panel is attached to opens
++        // it when released past the arrow's activation point (see navigate()). Other edge swipes
++        // do nothing.
++        boolean thoriumSidePanelOnLeft = mBackActionDelegate.isThoriumSidePanelOnLeft();
++        mThoriumOpensSidePanel =
++                mBackActionDelegate.canOpenThoriumSidePanel()
++                        && mInitiatingEdge
++                                == (thoriumSidePanelOnLeft
++                                        ? BackGestureEventSwipeEdge.LEFT
++                                        : BackGestureEventSwipeEdge.RIGHT);
++        // The arrow points the way the swipe moves, away from the edge.
++        mModel.set(DIRECTION, mInitiatingEdge == BackGestureEventSwipeEdge.LEFT);
++        mModel.set(EDGE, mInitiatingEdge);
++        if (mThoriumOpensSidePanel) {
++            if (mState != GestureState.STARTED) mModel.set(ACTION, GestureAction.RESET_BUBBLE);
++            mModel.set(CLOSE_INDICATOR, CloseTarget.NONE);
++            mModel.set(ACTION, GestureAction.SHOW_ARROW);
++            mState = GestureState.DRAGGED;
++            mBackActionDelegate.onGestureHandled();
++        } else {
++            mBackActionDelegate.onGestureUnhandled();
++        }
++        return true;
++    }
++
++    /**
++     * Thorium: the upstream back and forward handling of edge swipes, kept unused so the rest of
++     * this file stays as upstream wrote it.
++     */
++    @SuppressWarnings("UnusedMethod")
++    private boolean triggerUiForHistoryNavigation(
++            @BackGestureEventSwipeEdge int initiatingEdge) {
+         boolean forward = isForward();
+ 
+         mModel.set(DIRECTION, forward);
+@@ -410,6 +453,16 @@ class NavigationHandler implements TouchEventObserver {
+      * @param forward {@code true} for forward navigation, or {@code false} for back.
+      */
+     void navigate(boolean forward) {
++        // Thorium: a released edge swipe only ever opens the side panel (see triggerUi()). It
++        // never goes back or forward, closes the tab or closes Thorium.
++        boolean opensSidePanel = mThoriumOpensSidePanel;
++        mThoriumOpensSidePanel = false;
++        if (opensSidePanel && isValidState()) {
++            // Open it at the next UI thread execution, once the arrow is gone.
++            mHandler.post(mBackActionDelegate::openThoriumSidePanel);
++        }
++        if (THORIUM_EDGE_SWIPES_ONLY_OPEN_SIDE_PANEL) return;
++
+         if (!isValidState()) return;
+         if (mTabOnBackGestureHandler != null) {
+             // Delegate navigation to native side: supposed to be triggered after animation.
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
-index 703e684..c612b11 100644
+index 703e684..767f811 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java
-@@ -1366,6 +1366,15 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
-                                 if (tab.canGoBack()) {
-                                     return ActionType.NAVIGATE_BACK;
-                                 }
-+                                // Thorium: while the side panel is showing, a back swipe on a
-+                                // page with nothing to go back to closes the side panel (see
-+                                // onBackGesture()), never the tab or Thorium. NAVIGATE_BACK shows
-+                                // a plain arrow, without "Close tab" or "Close Thorium".
+@@ -1361,6 +1361,28 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
+                         mActivityTabProvider.asObservable(),
+                         mInsetObserver,
+                         new BackActionDelegate() {
++                            // Thorium: edge swipes open the side panel. See NavigationHandler.
++                            @Override
++                            public boolean canOpenThoriumSidePanel() {
 +                                SidePanelContainerCoordinator sidePanel =
 +                                        mSidePanelContainerCoordinator;
-+                                if (sidePanel != null && sidePanel.isThoriumPanelShowing()) {
-+                                    return ActionType.NAVIGATE_BACK;
-+                                }
-                                 // On desktop Android, back actions should not close tabs or
-                                 // minimize the Chrome app.
-                                 if (ChromeFeatureList.sBackGestureReflectsDesktopBehavior
-@@ -1378,6 +1387,14 @@ public class TabbedRootUiCoordinator extends RootUiCoordinator {
- 
++                                return sidePanel != null && sidePanel.canOpenThoriumPanel();
++                            }
++
++                            @Override
++                            public boolean isThoriumSidePanelOnLeft() {
++                                SidePanelContainerCoordinator sidePanel =
++                                        mSidePanelContainerCoordinator;
++                                return sidePanel != null && sidePanel.isThoriumPanelOnLeft();
++                            }
++
++                            @Override
++                            public void openThoriumSidePanel() {
++                                SidePanelContainerCoordinator sidePanel =
++                                        mSidePanelContainerCoordinator;
++                                if (sidePanel != null) sidePanel.openThoriumPanel();
++                            }
++
                              @Override
-                             public void onBackGesture(Tab tab) {
-+                                // Thorium: see getBackActionType().
-+                                SidePanelContainerCoordinator sidePanel =
-+                                        mSidePanelContainerCoordinator;
-+                                if (!tab.canGoBack()
-+                                        && sidePanel != null
-+                                        && sidePanel.closeThoriumPanelIfShowing()) {
-+                                    return;
-+                                }
-                                 // Back navigation gesture performs only history navigation or
-                                 // closing the current tab/chrome. Other actions back button can do
-                                 // is not considered.
+                             public @ActionType int getBackActionType(Tab tab) {
+                                 if (tab.canGoBack()) {
 diff --git a/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java b/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
-index b0272eb..fa84f5b 100644
+index b0272eb..f26a99c 100644
 --- a/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
 +++ b/chrome/browser/ui/side_panel/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinator.java
-@@ -67,4 +67,18 @@ public interface SidePanelContainerCoordinator {
+@@ -67,4 +67,20 @@ public interface SidePanelContainerCoordinator {
  
      /** Destroys all objects owned by this coordinator. */
      void destroy();
 +
-+    /** Thorium: returns whether the side panel is showing. */
-+    default boolean isThoriumPanelShowing() {
++    /**
++     * Thorium: returns whether {@link #openThoriumPanel()} can open the side panel, that is when
++     * it is closed and an extension's side panel has been shown before.
++     */
++    default boolean canOpenThoriumPanel() {
 +        return false;
 +    }
 +
-+    /**
-+     * Thorium: closes the side panel if it is showing, as its close button does.
-+     *
-+     * @return Whether the side panel was showing and is now closing.
-+     */
-+    default boolean closeThoriumPanelIfShowing() {
++    /** Thorium: returns whether the side panel is attached to the left side of the window. */
++    default boolean isThoriumPanelOnLeft() {
 +        return false;
 +    }
++
++    /** Thorium: opens the side panel of the extension whose side panel was shown last. */
++    default void openThoriumPanel() {}
  }
 diff --git a/chrome/browser/ui/side_panel/internal/android/BUILD.gn b/chrome/browser/ui/side_panel/internal/android/BUILD.gn
 index e6252dd..d5ffd65 100644
@@ -328,7 +450,7 @@ index 456f6f2..2564f53 100644
 -</FrameLayout>
 +</org.chromium.chrome.browser.ui.side_panel.ThoriumSidePanelSwipeLayout>
 diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
-index 60bc2a7..951861d 100644
+index 60bc2a7..62d346b 100644
 --- a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 +++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 @@ -28,6 +28,7 @@ import androidx.annotation.StringRes;
@@ -347,17 +469,21 @@ index 60bc2a7..951861d 100644
  import org.chromium.ui.base.ViewUtils;
  
  /** Implementation of {@link SidePanelContainerCoordinator}. */
-@@ -61,6 +63,9 @@ final class SidePanelContainerCoordinatorImpl
+@@ -61,6 +63,13 @@ final class SidePanelContainerCoordinatorImpl
  
      private static final @AnchorSide int SIDE_PANEL_DEFAULT_ANCHOR_SIDE = AnchorSide.RIGHT;
  
 +    /** Thorium: remembers whether the user moved the side panel to the left side. */
 +    private static final String PREF_THORIUM_SIDE_PANEL_ON_LEFT = "thorium_side_panel_on_left";
 +
++    /** Thorium: the ID of the extension whose side panel was shown last. */
++    private static final String PREF_THORIUM_LAST_EXTENSION_SIDE_PANEL =
++            "thorium_last_extension_side_panel";
++
      private final FrameLayout mContainerView;
      private final LinearLayout mInnerContainerView;
      private final SidePanelNativeBridgeSelector mNativeBridgeSelector;
-@@ -104,6 +109,18 @@ final class SidePanelContainerCoordinatorImpl
+@@ -104,6 +113,18 @@ final class SidePanelContainerCoordinatorImpl
      private boolean mIsContentReplacementPausedForTesting;
      private boolean mSimulateAutoCloseConditionForTesting;
  
@@ -376,7 +502,7 @@ index 60bc2a7..951861d 100644
      SidePanelContainerCoordinatorImpl(
              ActivityWindowAndroid windowAndroid,
              SideUiCoordinator sideUiCoordinator,
-@@ -127,6 +144,31 @@ final class SidePanelContainerCoordinatorImpl
+@@ -127,6 +148,31 @@ final class SidePanelContainerCoordinatorImpl
          mIncognitoStateProvider = incognitoStateProvider;
          mResizeManager =
                  new SidePanelResizeManager(activity, this::getContentViewToPinDuringResize);
@@ -408,7 +534,7 @@ index 60bc2a7..951861d 100644
      }
  
      ///////////////////////////////////////////////////////////////////////////////////////////////
-@@ -137,7 +179,15 @@ final class SidePanelContainerCoordinatorImpl
+@@ -137,7 +183,15 @@ final class SidePanelContainerCoordinatorImpl
      public void init() {
          log(TAG, "init");
          ThreadUtils.assertOnUiThread();
@@ -425,25 +551,63 @@ index 60bc2a7..951861d 100644
          mIncognitoStateProvider.addIncognitoStateObserverAndTrigger(this);
          mNativeBridgeSelector.init();
      }
-@@ -331,6 +381,17 @@ final class SidePanelContainerCoordinatorImpl
+@@ -331,6 +385,55 @@ final class SidePanelContainerCoordinatorImpl
          return mCurrentContent != null ? mCurrentContent.mView : null;
      }
  
 +    @Override
-+    public boolean isThoriumPanelShowing() {
++    public boolean canOpenThoriumPanel() {
 +        ThreadUtils.assertOnUiThread();
-+        return mCurrentContent != null && mContainerView.getParent() != null;
++        return !mIsMovingSide
++                && !isPanelShowing()
++                && getLastShownExtensionPanel() != null
++                && mNativeBridgeSelector.getCurrentCoordinatorBridge() != null;
 +    }
 +
 +    @Override
-+    public boolean closeThoriumPanelIfShowing() {
-+        return closeShowingPanel(/* suppressAnimations= */ false);
++    public boolean isThoriumPanelOnLeft() {
++        ThreadUtils.assertOnUiThread();
++        return mAnchorSide == AnchorSide.LEFT;
++    }
++
++    @Override
++    public void openThoriumPanel() {
++        ThreadUtils.assertOnUiThread();
++        if (!canOpenThoriumPanel()) return;
++        @Nullable String extensionId = getLastShownExtensionPanel();
++        @Nullable SidePanelCoordinatorAndroidBridge bridge =
++                mNativeBridgeSelector.getCurrentCoordinatorBridge();
++        if (extensionId == null || bridge == null) return;
++        bridge.showThoriumExtensionPanel(extensionId);
++    }
++
++    /** Thorium: returns whether the side panel is showing. */
++    private boolean isPanelShowing() {
++        return mCurrentContent != null && mContainerView.getParent() != null;
++    }
++
++    /**
++     * Thorium: remembers which extension's side panel was shown last, so a swipe from the window's
++     * edge can show it again, also after a restart.
++     */
++    static void rememberLastShownExtensionPanel(String extensionId) {
++        ContextUtils.getAppSharedPreferences()
++                .edit()
++                .putString(PREF_THORIUM_LAST_EXTENSION_SIDE_PANEL, extensionId)
++                .apply();
++    }
++
++    private static @Nullable String getLastShownExtensionPanel() {
++        @Nullable String extensionId =
++                ContextUtils.getAppSharedPreferences()
++                        .getString(PREF_THORIUM_LAST_EXTENSION_SIDE_PANEL, null);
++        return extensionId == null || extensionId.isEmpty() ? null : extensionId;
 +    }
 +
      @Override
      public void destroy() {
          log(TAG, "destroy");
-@@ -460,7 +521,7 @@ final class SidePanelContainerCoordinatorImpl
+@@ -460,7 +563,7 @@ final class SidePanelContainerCoordinatorImpl
      public int getAnchorSide() {
          log(TAG, "getAnchorSide");
          ThreadUtils.assertOnUiThread();
@@ -452,7 +616,7 @@ index 60bc2a7..951861d 100644
      }
  
      @Override
-@@ -469,7 +530,9 @@ final class SidePanelContainerCoordinatorImpl
+@@ -469,7 +572,9 @@ final class SidePanelContainerCoordinatorImpl
          log(TAG, "determineShowableSize", availableWidth, windowWidth, isFullscreen);
          ThreadUtils.assertOnUiThread();
  
@@ -463,7 +627,7 @@ index 60bc2a7..951861d 100644
              return new SideUiSize(0, HeightType.NOT_APPLICABLE);
          }
  
-@@ -835,6 +898,8 @@ final class SidePanelContainerCoordinatorImpl
+@@ -835,6 +940,8 @@ final class SidePanelContainerCoordinatorImpl
                          : SemanticColorUtils.getDefaultTextColor(context));
          ImageButton closeButton = mContainerView.findViewById(R.id.side_panel_close_button);
          closeButton.setImageTintList(ChromeColors.getPrimaryIconTint(context, isIncognito));
@@ -472,7 +636,7 @@ index 60bc2a7..951861d 100644
      }
  
      private void configureHeader(SidePanelContent content) {
-@@ -857,11 +922,86 @@ final class SidePanelContainerCoordinatorImpl
+@@ -857,11 +964,86 @@ final class SidePanelContainerCoordinatorImpl
                                                      mNativeBridgeSelector
                                                              .getCurrentCoordinatorBridge())
                                              .closePanel(/* suppressAnimations= */ false));
@@ -548,7 +712,7 @@ index 60bc2a7..951861d 100644
 +     */
 +    private boolean closeShowingPanel(boolean suppressAnimations) {
 +        ThreadUtils.assertOnUiThread();
-+        if (mIsMovingSide || !isThoriumPanelShowing()) return false;
++        if (mIsMovingSide || !isPanelShowing()) return false;
 +        @Nullable SidePanelCoordinatorAndroidBridge bridge =
 +                mNativeBridgeSelector.getCurrentCoordinatorBridge();
 +        if (bridge == null) return false;
@@ -559,6 +723,54 @@ index 60bc2a7..951861d 100644
      private void completePendingContentReplacementInternal() {
          if (mPendingReplaceRunnable != null) {
              mPendingReplaceRunnable.run();
+diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelCoordinatorAndroidBridge.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelCoordinatorAndroidBridge.java
+index 8ae6652..4e1836e 100644
+--- a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelCoordinatorAndroidBridge.java
++++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelCoordinatorAndroidBridge.java
+@@ -141,6 +141,18 @@ final class SidePanelCoordinatorAndroidBridge implements ChromeAndroidTaskFeatur
+         }
+     }
+ 
++    /**
++     * Thorium: requests to show the side panel of the extension with the given ID.
++     *
++     * @return Whether the extension has a side panel to show.
++     */
++    boolean showThoriumExtensionPanel(String extensionId) {
++        log(TAG, "showThoriumExtensionPanel", extensionId);
++        if (mNativeSidePanelCoordinatorAndroid == 0) return false;
++        return SidePanelCoordinatorAndroidBridgeJni.get()
++                .showThoriumExtensionPanel(mNativeSidePanelCoordinatorAndroid, extensionId);
++    }
++
+     /**
+      * @see org.chromium.chrome.browser.ui.side_ui.SideUiContainer#onWillAutoClose
+      */
+@@ -209,6 +221,13 @@ final class SidePanelCoordinatorAndroidBridge implements ChromeAndroidTaskFeatur
+                 suppressAnimations || mDisableAnimationsForTesting);
+     }
+ 
++    /** Thorium: called when an extension's side panel is shown, to remember it. */
++    @CalledByNative
++    private void onThoriumExtensionPanelShown(@JniType("std::string") String extensionId) {
++        log(TAG, "onThoriumExtensionPanelShown", extensionId);
++        SidePanelContainerCoordinatorImpl.rememberLastShownExtensionPanel(extensionId);
++    }
++
+     @CalledByNative
+     private void startClosingPanel(
+             @JniType("Profile*") Profile profile, boolean suppressAnimations) {
+@@ -344,5 +363,10 @@ final class SidePanelCoordinatorAndroidBridge implements ChromeAndroidTaskFeatur
+ 
+         /** See {@link SidePanelCoordinatorAndroidBridge#onWillAutoRestore}. */
+         void onWillAutoRestore(long nativeSidePanelCoordinatorAndroid);
++
++        /** See {@link SidePanelCoordinatorAndroidBridge#showThoriumExtensionPanel}. */
++        boolean showThoriumExtensionPanel(
++                long nativeSidePanelCoordinatorAndroid,
++                @JniType("std::string") String extensionId);
+     }
+ }
 diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/ThoriumSidePanelSwipeLayout.java
 new file mode 100644
 index 0000000..555abd4
@@ -796,6 +1008,115 @@ index 0000000..555abd4
 +        return getChildCount() > 0 ? getChildAt(0) : null;
 +    }
 +}
+diff --git a/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc b/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc
+index 4d54eda..0d1a74f 100644
+--- a/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc
++++ b/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc
+@@ -544,6 +544,54 @@ void SidePanelCoordinatorAndroid::Toggle(SidePanelEntryKey key,
+   }
+ }
+ 
++bool SidePanelCoordinatorAndroid::ShowThoriumExtensionPanel(
++    const std::string& extension_id) {
++  SPLOG("ShowThoriumExtensionPanel - extension_id: " << extension_id);
++  if (extension_id.empty()) {
++    return false;
++  }
++
++  // Like Toggle(), but only ever shows the entry.
++  SidePanelEntryKey key(SidePanelEntryId::kExtension, extension_id);
++  SidePanelEntry* entry = GetActiveContextualEntryForKey(key);
++  if (!entry) {
++    entry = SidePanelRegistry::From(browser())->GetEntryForKey(key);
++  }
++  if (!entry) {
++    // The extension was removed, or no longer has a side panel.
++    return false;
++  }
++
++  CompletePendingUiChanges();
++
++  std::optional<UniqueKey> current_key = this->current_key();
++  if (current_key && current_key->key == key) {
++    return true;
++  }
++
++  std::optional<UniqueKey> unique_key = GetUniqueKeyForKey(key);
++  if (!unique_key.has_value()) {
++    return false;
++  }
++  Show(unique_key.value(), SidePanelOpenTrigger::kExtension,
++       /*suppress_animations=*/false);
++  return true;
++}
++
++void SidePanelCoordinatorAndroid::RememberThoriumShownEntry(
++    SidePanelEntry* entry) {
++  if (!entry || entry->key().id() != SidePanelEntryId::kExtension) {
++    return;
++  }
++  std::optional<extensions::ExtensionId> extension_id =
++      entry->key().extension_id();
++  if (!extension_id.has_value() || extension_id->empty()) {
++    return;
++  }
++  Java_SidePanelCoordinatorAndroidBridge_onThoriumExtensionPanelShown(
++      AttachCurrentThread(), java_coordinator(), *extension_id);
++}
++
+ void SidePanelCoordinatorAndroid::OverrideContentsWidth(int width) {
+   // TODO(crbug.com/580036068): Implement.
+ }
+@@ -745,6 +793,7 @@ void SidePanelCoordinatorAndroid::StartOpeningPanel(
+   SPLOG("StartOpeningPanel - suppress_animations: " << suppress_animations);
+   state_ = SidePanelState::kOpening;
+   SetCurrentKey(unique_key);
++  RememberThoriumShownEntry(entry);
+   entry->OnEntryShown();
+ 
+   // We need to cache the `native_view` here after its internal Java View has
+@@ -900,6 +949,7 @@ void SidePanelCoordinatorAndroid::StartReplacingPanelContent(
+ 
+   // Set key before replacing the current entry.
+   SetCurrentKey(new_key);
++  RememberThoriumShownEntry(new_entry);
+   new_entry->OnEntryShown();
+ 
+   // Similar to StartOpeningPanel(), we need to cache the `native_view` here.
+diff --git a/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.h b/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.h
+index 9fc12dc..2185729 100644
+--- a/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.h
++++ b/chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.h
+@@ -7,6 +7,8 @@
+ 
+ #include <jni.h>
+ 
++#include <string>
++
+ #include "base/check.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model.h"
+@@ -60,6 +62,9 @@ class SidePanelCoordinatorAndroid : public SidePanelUIBase {
+   void OnActiveChanged(bool active);
+   void OnWillAutoClose(bool is_showable);
+   void OnWillAutoRestore();
++  // Thorium: shows the side panel of the extension with the given ID. Returns
++  // whether the extension has a side panel to show.
++  bool ShowThoriumExtensionPanel(const std::string& extension_id);
+ 
+   // Implements `SidePanelUI`:
+   void ShowFrom(SidePanelEntryKey entry_key,
+@@ -188,6 +193,10 @@ class SidePanelCoordinatorAndroid : public SidePanelUIBase {
+ 
+   jni_zero::ScopedJavaLocalRef<jobject> java_coordinator() const;
+ 
++  // Thorium: tells the Java side when an extension's side panel is shown, so
++  // a swipe from the window's edge can show it again, also after a restart.
++  void RememberThoriumShownEntry(SidePanelEntry* entry);
++
+   // Starts opening the side panel.
+   // This should only be called when the side panel isn't currently shown.
+   // `FinishOpeningPanel()` will be called when the side panel is fully opened.
 diff --git a/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java b/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java
 index 92b62ae..4b6d654 100644
 --- a/chrome/browser/ui/side_ui/public/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinator.java
