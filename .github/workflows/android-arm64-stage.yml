@@ -256,6 +256,8 @@ jobs:
             'isThoriumBottomAddressBarOnNtp('
           check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
             'moveToOtherSide()'
+          check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
+            'isLeftSideReservedForVerticalTabs('
           check chrome/browser/ui/side_panel/internal/android/java/res/layout/side_panel_container.xml \
             'ThoriumSidePanelSwipeLayout'
           check chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java \

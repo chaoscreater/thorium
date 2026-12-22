@@ -450,7 +450,7 @@ index 456f6f2..2564f53 100644
 -</FrameLayout>
 +</org.chromium.chrome.browser.ui.side_panel.ThoriumSidePanelSwipeLayout>
 diff --git a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
-index 60bc2a7..62d346b 100644
+index 60bc2a7..bfc6d22 100644
 --- a/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 +++ b/chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java
 @@ -28,6 +28,7 @@ import androidx.annotation.StringRes;
@@ -461,7 +461,15 @@ index 60bc2a7..62d346b 100644
  import org.chromium.base.MathUtils;
  import org.chromium.base.ThreadUtils;
  import org.chromium.build.BuildConfig;
-@@ -51,6 +52,7 @@ import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+@@ -35,6 +36,7 @@ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.browser_controls.TopControlsStacker;
+ import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlType;
++import org.chromium.chrome.browser.flags.ChromeFeatureList;
+ import org.chromium.chrome.browser.tab.Tab;
+ import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
+ import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider.IncognitoStateObserver;
+@@ -51,6 +53,7 @@ import org.chromium.components.browser_ui.styles.SemanticColorUtils;
  import org.chromium.components.thinwebview.ThinWebView;
  import org.chromium.ui.accessibility.AccessibilityState;
  import org.chromium.ui.base.ActivityWindowAndroid;
@@ -469,7 +477,7 @@ index 60bc2a7..62d346b 100644
  import org.chromium.ui.base.ViewUtils;
  
  /** Implementation of {@link SidePanelContainerCoordinator}. */
-@@ -61,6 +63,13 @@ final class SidePanelContainerCoordinatorImpl
+@@ -61,6 +64,13 @@ final class SidePanelContainerCoordinatorImpl
  
      private static final @AnchorSide int SIDE_PANEL_DEFAULT_ANCHOR_SIDE = AnchorSide.RIGHT;
  
@@ -483,7 +491,7 @@ index 60bc2a7..62d346b 100644
      private final FrameLayout mContainerView;
      private final LinearLayout mInnerContainerView;
      private final SidePanelNativeBridgeSelector mNativeBridgeSelector;
-@@ -104,6 +113,18 @@ final class SidePanelContainerCoordinatorImpl
+@@ -104,6 +114,18 @@ final class SidePanelContainerCoordinatorImpl
      private boolean mIsContentReplacementPausedForTesting;
      private boolean mSimulateAutoCloseConditionForTesting;
  
@@ -502,14 +510,14 @@ index 60bc2a7..62d346b 100644
      SidePanelContainerCoordinatorImpl(
              ActivityWindowAndroid windowAndroid,
              SideUiCoordinator sideUiCoordinator,
-@@ -127,6 +148,31 @@ final class SidePanelContainerCoordinatorImpl
+@@ -127,6 +149,31 @@ final class SidePanelContainerCoordinatorImpl
          mIncognitoStateProvider = incognitoStateProvider;
          mResizeManager =
                  new SidePanelResizeManager(activity, this::getContentViewToPinDuringResize);
 +
-+        // Thorium: on phones, the side panel can be moved to either side of the window. Tablets
-+        // keep the upstream right side, since vertical tabs can use the left side there.
-+        mCanMoveSide = !DeviceFormFactor.isNonMultiDisplayContextOnTablet(activity);
++        // Thorium: the side panel can be moved to either side of the window, on phones and on
++        // tablets (including an unfolded foldable phone). The side chosen is shared by both.
++        mCanMoveSide = !isLeftSideReservedForVerticalTabs(activity);
 +        mAnchorSide =
 +                mCanMoveSide
 +                                && ContextUtils.getAppSharedPreferences()
@@ -534,7 +542,7 @@ index 60bc2a7..62d346b 100644
      }
  
      ///////////////////////////////////////////////////////////////////////////////////////////////
-@@ -137,7 +183,15 @@ final class SidePanelContainerCoordinatorImpl
+@@ -137,7 +184,15 @@ final class SidePanelContainerCoordinatorImpl
      public void init() {
          log(TAG, "init");
          ThreadUtils.assertOnUiThread();
@@ -551,7 +559,7 @@ index 60bc2a7..62d346b 100644
          mIncognitoStateProvider.addIncognitoStateObserverAndTrigger(this);
          mNativeBridgeSelector.init();
      }
-@@ -331,6 +385,55 @@ final class SidePanelContainerCoordinatorImpl
+@@ -331,6 +386,68 @@ final class SidePanelContainerCoordinatorImpl
          return mCurrentContent != null ? mCurrentContent.mView : null;
      }
  
@@ -604,10 +612,23 @@ index 60bc2a7..62d346b 100644
 +        return extensionId == null || extensionId.isEmpty() ? null : extensionId;
 +    }
 +
++    /**
++     * Thorium: returns whether upstream's vertical tabs will take the left side of the window.
++     *
++     * <p>They do on tablets whenever the AndroidVerticalTabs flag is on (see {@code
++     * VerticalTabUtils#isVerticalTabsEligible}), and they register after the side panel. If the
++     * side panel were already on the left, their registration would fail and crash Thorium, so the
++     * side panel then stays on the right.
++     */
++    private static boolean isLeftSideReservedForVerticalTabs(Context context) {
++        return ChromeFeatureList.sAndroidVerticalTabs.isEnabled()
++                && DeviceFormFactor.isNonMultiDisplayContextOnTablet(context);
++    }
++
      @Override
      public void destroy() {
          log(TAG, "destroy");
-@@ -460,7 +563,7 @@ final class SidePanelContainerCoordinatorImpl
+@@ -460,7 +577,7 @@ final class SidePanelContainerCoordinatorImpl
      public int getAnchorSide() {
          log(TAG, "getAnchorSide");
          ThreadUtils.assertOnUiThread();
@@ -616,7 +637,7 @@ index 60bc2a7..62d346b 100644
      }
  
      @Override
-@@ -469,7 +572,9 @@ final class SidePanelContainerCoordinatorImpl
+@@ -469,7 +586,9 @@ final class SidePanelContainerCoordinatorImpl
          log(TAG, "determineShowableSize", availableWidth, windowWidth, isFullscreen);
          ThreadUtils.assertOnUiThread();
  
@@ -627,7 +648,7 @@ index 60bc2a7..62d346b 100644
              return new SideUiSize(0, HeightType.NOT_APPLICABLE);
          }
  
-@@ -835,6 +940,8 @@ final class SidePanelContainerCoordinatorImpl
+@@ -835,6 +954,8 @@ final class SidePanelContainerCoordinatorImpl
                          : SemanticColorUtils.getDefaultTextColor(context));
          ImageButton closeButton = mContainerView.findViewById(R.id.side_panel_close_button);
          closeButton.setImageTintList(ChromeColors.getPrimaryIconTint(context, isIncognito));
@@ -636,7 +657,7 @@ index 60bc2a7..62d346b 100644
      }
  
      private void configureHeader(SidePanelContent content) {
-@@ -857,11 +964,86 @@ final class SidePanelContainerCoordinatorImpl
+@@ -857,11 +978,86 @@ final class SidePanelContainerCoordinatorImpl
                                                      mNativeBridgeSelector
                                                              .getCurrentCoordinatorBridge())
                                              .closePanel(/* suppressAnimations= */ false));
