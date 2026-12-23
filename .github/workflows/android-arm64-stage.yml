@@ -254,6 +254,12 @@ jobs:
             'updateAnchorContainerBottomMargins()'
           check chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java \
             'isThoriumBottomAddressBarOnNtp('
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java \
+            'DeviceInfo.isFoldable()'
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
+            'applyThoriumTabStripSpace()'
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java \
+            'keepsThoriumTabStripSpace()'
           check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
             'moveToOtherSide()'
           check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
@@ -370,6 +376,8 @@ jobs:
               ../../chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
+              ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java^ \
+              ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java^ \
               ../../chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc^ \

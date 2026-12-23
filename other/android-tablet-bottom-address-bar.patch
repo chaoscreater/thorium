@@ -1,0 +1,293 @@
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
+index 2ad0398..0319081 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
+@@ -94,6 +94,30 @@ public interface ControlContainer extends TabStripTransitionDelegate {
+      */
+     CoordinatorLayout.LayoutParams mutateToolbarLayoutParams();
+ 
++    /**
++     * Thorium: returns whether the container keeps space for a tablet's tab strip above the
++     * toolbar while the toolbar is at the top. The tab strip itself is drawn by the compositor.
++     */
++    default boolean keepsThoriumTabStripSpace() {
++        return false;
++    }
++
++    /**
++     * Thorium: tells the container whether the toolbar is anchored to the bottom of the screen, so
++     * a tablet's container can drop the space it keeps for the tab strip above the toolbar.
++     *
++     * @param bottomAnchored Whether the toolbar is at the bottom of the screen.
++     */
++    default void setThoriumBottomAnchored(boolean bottomAnchored) {}
++
++    /**
++     * Thorium: returns the top margin the toolbar view needs inside the container while the
++     * toolbar is at the top, i.e. the space kept for a tablet's tab strip. 0 on phones.
++     */
++    default int getThoriumToolbarTopMarginAtTop() {
++        return 0;
++    }
++
+     /**
+      * Toggle display of only the location bar, hiding all other toolbar affordances. This is only
+      * valid in cases where there is a location bar view.
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
+index 1ba25db..7e1ecb1 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
+@@ -446,9 +446,13 @@ public class MiniOriginBarController implements Observer {
+     private @MiniOriginState int getNewMiniOriginState(@MiniOriginEvent int miniOriginEvent) {
+         switch (mMiniOriginBarState) {
+             case MiniOriginState.NOT_READY -> {
++                // Thorium: the mini origin bar only works with the phone toolbar. A tablet's
++                // toolbar (an unfolded foldable phone with the address bar at the bottom) keeps
++                // its full bottom toolbar while a form field has focus.
+                 if ((mIsFormFieldFocusedSupplier.get() || mIsCobrowseSheetOpen)
+                         && mBrowserControlsSizer.getControlsPosition() == ControlsPosition.BOTTOM
+-                        && !mIsOmniboxFocusedSupplier.getAsBoolean()) {
++                        && !mIsOmniboxFocusedSupplier.getAsBoolean()
++                        && !mControlContainer.keepsThoriumTabStripSpace()) {
+                     return isKeyboardShowing() ? MiniOriginState.SHOWING : MiniOriginState.READY;
+                 }
+                 return MiniOriginState.NOT_READY;
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+index 1040430..4f6058e 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+@@ -541,7 +541,12 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+             Context context, boolean isCustomTab) {
+         return !isCustomTab
+                 && !DeviceInfo.isAutomotive()
+-                && !DeviceFormFactor.isNonMultiDisplayContextOnTablet(context);
++                // Thorium: also on an unfolded foldable phone, which Chromium lays out as a tablet
++                // (with a tab strip). Settings already offer the address bar position there (see
++                // MainSettings#shouldShowAddressBarPref()), so honour it. Other tablets keep the
++                // upstream top-only toolbar.
++                && (!DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)
++                        || DeviceInfo.isFoldable());
+     }
+ 
+     @Override
+@@ -623,6 +628,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+             Log.i(TAG, "Set a new control position: %d.", newControlsPosition);
+         }
+ 
++        // Thorium: on tablets the control container also holds the space for the tab strip above
++        // the toolbar. Let it drop that space while the toolbar is at the bottom, since the tab
++        // strip stays at the top of the screen. This comes before the bottom toolbar's forced
++        // layout and capture below, so the capture has no empty tab strip space in it.
++        mControlContainer.setThoriumBottomAnchored(
++                newControlsPosition == ControlsPosition.BOTTOM);
++
+         if (newControlsPosition == ControlsPosition.TOP) {
+             newTopHeight = mBrowserControlsSizer.getTopControlsHeight() + controlContainerHeight;
+             updateLayerVisibility(animatingToTop);
+@@ -631,6 +643,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         } else {
+             maybeForceBottomToolbarLayoutUpdateAndCapture(ntpShowing);
+ 
++            // Thorium: a tablet's measured container height can still include the tab strip's
++            // space until the next layout pass. Use the height the bottom toolbar is about to
++            // have, so the bottom controls don't start out too tall.
++            if (mControlContainer.keepsThoriumTabStripSpace()) {
++                mControlContainerHeight = mControlContainer.getToolbarHeight() + mHairlineHeight;
++            }
++
+             newTopHeight = mBrowserControlsSizer.getTopControlsHeight() - controlContainerHeight;
+             updateLayerVisibility(animatingToBottom);
+             CoordinatorLayout.LayoutParams progressBarLayoutParams =
+@@ -683,14 +702,24 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         int verticalGravity =
+                 newControlsPosition == ControlsPosition.TOP ? Gravity.TOP : Gravity.BOTTOM;
+         layoutParams.gravity = Gravity.START | verticalGravity;
++        // Thorium: a tablet's control container starts at the top of the tab strip, since it
++        // keeps the tab strip's space above the toolbar. Offset it by the controls above the tab
++        // strip only, or the toolbar would sit a tab strip's height too low.
+         int heightAboveToolbar =
+-                mTopControlsStacker.getHeightFromLayerToTop(TopControlType.TOOLBAR);
++                mTopControlsStacker.getHeightFromLayerToTop(
++                        mControlContainer.keepsThoriumTabStripSpace()
++                                ? TopControlType.TABSTRIP
++                                : TopControlType.TOOLBAR);
+         layoutParams.topMargin =
+                 newControlsPosition == ControlsPosition.TOP ? heightAboveToolbar : 0;
+         CoordinatorLayout.LayoutParams toolbarLayoutParams =
+                 mControlContainer.mutateToolbarLayoutParams();
++        // Thorium: at the top, a tablet's toolbar sits below the tab strip's space in the control
++        // container (0 on phones).
+         toolbarLayoutParams.topMargin =
+-                newControlsPosition == ControlsPosition.BOTTOM ? mHairlineHeight : 0;
++                newControlsPosition == ControlsPosition.BOTTOM
++                        ? mHairlineHeight
++                        : mControlContainer.getThoriumToolbarTopMarginAtTop();
+         toolbarLayoutParams.bottomMargin =
+                 newControlsPosition == ControlsPosition.BOTTOM ? 0 : mHairlineHeight;
+ 
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
+index 930a043..ff592cf 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
+@@ -130,6 +130,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+     private int mToolbarLayoutHeight;
+     private int mTabStripTopPadding;
+     private int mTabStripHeight;
++    // Thorium: whether the toolbar is anchored to the bottom of the screen. See
++    // setThoriumBottomAnchored().
++    private boolean mIsThoriumBottomAnchored;
+     private final Rect mToolbarCaptureSize = new Rect();
+     private final Rect mTouchHitRect = new Rect();
+ 
+@@ -344,6 +347,66 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+         return toolbarLayoutParams;
+     }
+ 
++    @Override
++    public boolean keepsThoriumTabStripSpace() {
++        return mToolbarView instanceof ToolbarTablet;
++    }
++
++    @Override
++    public void setThoriumBottomAnchored(boolean bottomAnchored) {
++        if (mIsThoriumBottomAnchored == bottomAnchored) return;
++        mIsThoriumBottomAnchored = bottomAnchored;
++        applyThoriumTabStripSpace();
++    }
++
++    @Override
++    public int getThoriumToolbarTopMarginAtTop() {
++        if (!keepsThoriumTabStripSpace()
++                || ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled()) {
++            return 0;
++        }
++        return mToolbar.getTabStripHeight();
++    }
++
++    /**
++     * Thorium: adds or removes the space a tablet's container keeps for the tab strip.
++     *
++     * <p>Upstream only shows a tablet's toolbar at the top of the screen, below the tab strip that
++     * the compositor draws there. This container covers the tab strip: it keeps the tab strip's
++     * height free above the toolbar (as top margins and in its minimum height) and leaves touches
++     * there to the tab strip. With the toolbar at the bottom, the tab strip stays at the top of the
++     * screen, so the container at the bottom is just the hairline above the toolbar, as on phones.
++     *
++     * <p>ToolbarPositionController sets the same toolbar and hairline layout after it takes the
++     * bottom toolbar's capture; setting it here first keeps the tab strip's space out of that
++     * capture.
++     */
++    private void applyThoriumTabStripSpace() {
++        if (!keepsThoriumTabStripSpace()) return;
++        int hairlineHeight = getResources().getDimensionPixelSize(R.dimen.toolbar_hairline_height);
++        var toolbarParams = mutateToolbarLayoutParams();
++        var hairlineParams = mutateHairlineLayoutParams();
++        if (mIsThoriumBottomAnchored) {
++            toolbarParams.topMargin = hairlineHeight;
++            toolbarParams.bottomMargin = 0;
++            hairlineParams.topMargin = 0;
++            hairlineParams.anchorGravity = Gravity.TOP;
++            hairlineParams.gravity = Gravity.TOP;
++            setMinimumHeight(0);
++        } else {
++            int toolbarAndTabStripHeight = mToolbar.getTabStripHeight() + getToolbarHeight();
++            toolbarParams.topMargin = getThoriumToolbarTopMarginAtTop();
++            toolbarParams.bottomMargin = hairlineHeight;
++            hairlineParams.topMargin =
++                    ChromeFeatureList.sFixToolbarHairlineRegression.isEnabled()
++                            ? getThoriumToolbarTopMarginAtTop() + mToolbarLayoutHeight
++                            : toolbarAndTabStripHeight;
++            setMinimumHeight(toolbarAndTabStripHeight + hairlineHeight);
++        }
++        updateToolbarContainerTopMargin();
++        maybeUpdateTempTabStripDrawableBackground(mIncognito, getAppHeaderState());
++    }
++
+     @Override
+     public void toggleLocationBarOnlyMode(boolean showLocationBarOnly) {
+         if (mShowLocationBarOnly == showLocationBarOnly) return;
+@@ -443,15 +506,19 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+         // include getVerticalTabsTopMargin() in its own topMargin.
+         int toolbarViewTopMargin =
+                 ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() ? 0 : tabStripHeight;
+-        mutateToolbarLayoutParams().topMargin = toolbarViewTopMargin;
+-
+         int toolbarAndTabStripHeight = tabStripHeight + getToolbarHeight();
+-        mutateHairlineLayoutParams().topMargin =
+-                ChromeFeatureList.sFixToolbarHairlineRegression.isEnabled()
+-                        ? toolbarViewTopMargin + mToolbarLayoutHeight
+-                        : toolbarAndTabStripHeight;
+-        if (!applyScrimOverlay) {
+-            setMinimumHeight(toolbarAndTabStripHeight + getToolbarHairlineHeight());
++        // Thorium: with the toolbar at the bottom, the tab strip stays at the top of the screen,
++        // so the container keeps no space for it. See applyThoriumTabStripSpace().
++        if (!mIsThoriumBottomAnchored) {
++            mutateToolbarLayoutParams().topMargin = toolbarViewTopMargin;
++
++            mutateHairlineLayoutParams().topMargin =
++                    ChromeFeatureList.sFixToolbarHairlineRegression.isEnabled()
++                            ? toolbarViewTopMargin + mToolbarLayoutHeight
++                            : toolbarAndTabStripHeight;
++            if (!applyScrimOverlay) {
++                setMinimumHeight(toolbarAndTabStripHeight + getToolbarHairlineHeight());
++            }
+         }
+ 
+         // Update the find toolbar view or view stub. We only do this for tablets
+@@ -567,6 +634,8 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+         new Handler()
+                 .post(
+                         () -> {
++                            // Thorium: the bottom toolbar keeps no space for the tab strip.
++                            if (mIsThoriumBottomAnchored) return;
+                             int minHeight =
+                                     mToolbar.getTabStripHeight()
+                                             + getToolbarHeight()
+@@ -603,6 +672,14 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+         // it'll block the real tab strip in the compositor.
+         if (mIsCompositorInitialized) return;
+ 
++        // Thorium: with the toolbar at the bottom, the container doesn't cover the tab strip, so
++        // there is nothing to stand in for. Drawing the fake tab strip would put it on top of the
++        // bottom toolbar instead.
++        if (mIsThoriumBottomAnchored) {
++            setBackground(null);
++            return;
++        }
++
+         boolean isInDesktopWindow = appHeaderState != null && appHeaderState.isInDesktopWindow();
+         Drawable backgroundColor =
+                 new ColorDrawable(
+@@ -719,6 +796,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+             var lp = (MarginLayoutParams) mToolbarHairline.getLayoutParams();
+             lp.topMargin = mToolbar.getTabStripHeight() + mToolbarLayoutHeight;
+             mToolbarHairline.setLayoutParams(lp);
++
++            // Thorium: if the toolbar was already moved to the bottom, keep its bottom layout.
++            if (mIsThoriumBottomAnchored) applyThoriumTabStripSpace();
+         }
+ 
+         assert mToolbarContainer.getResourceAdapter() != null;
+@@ -1287,6 +1367,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+     private boolean isOnTabStrip(MotionEvent e) {
+         // If the tab strip is showing, allow the tab strip to consume its gestures.
+         // Otherwise, permit bottom toolbar to handle swipe up gesture to open tab switcher.
++        // Thorium: with the toolbar at the bottom, the tab strip isn't inside this container, so
++        // touches at the top of the toolbar belong to the toolbar.
++        if (mIsThoriumBottomAnchored) return false;
+         int tabStripHeight = mToolbar.getTabStripHeight();
+         return tabStripHeight != 0 && e.getY() <= tabStripHeight;
+     }
+@@ -1465,8 +1548,11 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+      * Vertical Tabs is active.
+      */
+     private void updateToolbarContainerTopMargin() {
++        // Thorium: no space for the tab strip while the toolbar is at the bottom.
+         int tabStripHeight =
+-                ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() && mToolbar != null
++                ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled()
++                                && mToolbar != null
++                                && !mIsThoriumBottomAnchored
+                         ? mToolbar.getTabStripHeight()
+                         : 0;
+         var containerParams = (MarginLayoutParams) mToolbarContainer.getLayoutParams();
