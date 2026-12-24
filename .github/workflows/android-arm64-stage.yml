@@ -258,6 +258,8 @@ jobs:
             'DeviceInfo.isFoldable()'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
             'applyThoriumTabStripSpace()'
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java \
+            'isThoriumBottomAnchored()'
           check chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java \
             'if (!mIsTablet) {'
           check chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java \
@@ -383,6 +385,7 @@ jobs:
               ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java^ \
+              ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/gesturenav/NavigationHandler.java^ \
               ../../chrome/browser/ui/side_panel/internal/android/side_panel_coordinator_android.cc^ \

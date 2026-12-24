@@ -398,3 +398,21 @@ index d74a091..8c309f3 100644
                          ? mToolbar.getTabStripHeight()
                          : 0;
          var containerParams = (MarginLayoutParams) mToolbarContainer.getLayoutParams();
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java
+index c2805a82..9dfbd78b 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java
+@@ -257,7 +257,12 @@ class HeightTransitionHandler {
+                 tabStripHeight
+                         + mControlContainer.getToolbarHeight()
+                         + mControlContainer.getToolbarHairlineHeight();
+-        controlContainerView().setMinimumHeight(maxHeight);
++        // Thorium: with the toolbar at the bottom, the container keeps no space for the tab strip.
++        // Reserving it here (e.g. when entering a desktop window, such as in Samsung DeX) would
++        // raise the toolbar by the tab strip's height and show the compositor's copy of it below.
++        if (!mControlContainer.isThoriumBottomAnchored()) {
++            controlContainerView().setMinimumHeight(maxHeight);
++        }
+ 
+         boolean isCapturingDisabled = mControlContainer.isCapturingDisabled();
+         if (isCapturingDisabled) {
