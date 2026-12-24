@@ -258,8 +258,12 @@ jobs:
             'DeviceInfo.isFoldable()'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
             'applyThoriumTabStripSpace()'
-          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java \
-            'keepsThoriumTabStripSpace()'
+          check chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java \
+            'if (!mIsTablet) {'
+          check chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java \
+            'ControlsPosition.BOTTOM'
+          check chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java \
+            'isThoriumBottomAnchored()'
           check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
             'moveToOtherSide()'
           check chrome/browser/ui/side_panel/internal/android/java/src/org/chromium/chrome/browser/ui/side_panel/SidePanelContainerCoordinatorImpl.java \
@@ -375,6 +379,7 @@ jobs:
               ../../chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java^ \
               ../../chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java^ \
+              ../../chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java^ \

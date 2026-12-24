@@ -1,8 +1,124 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java b/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
+index 9029e51..98adb55 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
+@@ -18,6 +18,7 @@ import android.view.View;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.R;
++import org.chromium.chrome.browser.toolbar.ControlContainer;
+ import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.AnchorSide;
+ import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.HeightType;
+ import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.SideUiSpecs;
+@@ -115,6 +116,16 @@ public class FindToolbarTablet extends FindToolbar implements SideUiObserver {
+     protected void handleDeactivation(boolean clearSelection) {
+         if (mCurrentAnimation != mAnimationLeave) setShowState(false);
+         super.handleDeactivation(clearSelection);
++
++        // Thorium: the call above has already moved a bottom address bar back to the bottom of the
++        // screen. This popup is part of the same container, so hide it right away instead of
++        // sliding it out. Otherwise the container would stay too tall while the popup slides, and
++        // draw the address bar too high.
++        if (mAnchorView instanceof ControlContainer container
++                && container.isThoriumBottomAnchored()
++                && mCurrentAnimation == mAnimationLeave) {
++            mAnimationLeave.end();
++        }
+     }
+ 
+     @Override
+@@ -183,6 +194,14 @@ public class FindToolbarTablet extends FindToolbar implements SideUiObserver {
+ 
+         if (show && getVisibility() != View.VISIBLE && mCurrentAnimation != mAnimationEnter) {
+             int anchorBottom = mAnchorView != null ? mAnchorView.getBottom() : 0;
++            // Thorium: a bottom address bar moves to the top while this popup shows, but only after
++            // this point. Use the bottom edge the bar will have there, or the popup would be placed
++            // below the screen.
++            if (mAnchorView instanceof ControlContainer container
++                    && container.isThoriumBottomAnchored()) {
++                anchorBottom =
++                        mAnchorView.getHeight() + container.getThoriumToolbarTopMarginAtTop();
++            }
+             var lp = (MarginLayoutParams) getLayoutParams();
+             lp.topMargin = Math.max(0, anchorBottom - mYInsetPx);
+             lp.setMarginEnd(mBaseMarginEnd + mCurrentSideUiMarginEnd);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
+index 7bbfad9..54de401 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
+@@ -44,6 +44,7 @@ import org.chromium.chrome.browser.app.feed.FeedActionDelegateImpl;
+ import org.chromium.chrome.browser.back_press.BackPressManager;
+ import org.chromium.chrome.browser.bookmarks.BookmarkModel;
+ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
++import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
+ import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
+ import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
+ import org.chromium.chrome.browser.device_lock.DeviceLockActivityLauncherImpl;
+@@ -937,6 +938,14 @@ public class NewTabPage
+      *     strip.
+      */
+     private int getToolbarExtraYOffset() {
++        // Thorium: on an unfolded foldable phone with the address bar at the bottom, the top
++        // controls are only the tab strip. Leave the toolbar out, or the page would be moved up
++        // by the toolbar's height and cover the tab strip.
++        if (mIsLff
++                && mBrowserControlsStateProvider.getControlsPosition() == ControlsPosition.BOTTOM) {
++            return mBrowserControlsStateProvider.getTopControlsHeight()
++                    - mTabStripHeightSupplier.get();
++        }
+         return mBrowserControlsStateProvider.getTopControlsHeight()
+                 - mToolbarHeight
+                 - mTabStripHeightSupplier.get();
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index 7865caa..ece35d4 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -2164,20 +2164,26 @@ public class ToolbarManager
+         // (it runs before this wiring). Subsequent updates arrive reactively via the stacker.
+         mToolbarProgressBarLayer.updateTopAnchorView();
+ 
+-        mMiniOriginBarController =
+-                new MiniOriginBarController(
+-                        mLocationBar,
+-                        mFormFieldFocusedSupplier,
+-                        mBottomSheetController,
+-                        mWindowAndroid.getKeyboardDelegate(),
+-                        mActivity,
+-                        mControlContainer,
+-                        mSuppressToolbarSceneLayerSupplier,
+-                        mBrowserControlsSizer,
+-                        assertNonNull(mWindowAndroid.getInsetObserver()),
+-                        controlContainerTranslationSupplier,
+-                        keyboardAccessoryStateSupplier.getIsSheetShowingSupplier(),
+-                        this::isUrlBarFocused);
++        // Thorium: the mini origin bar only works with the phone toolbar. A tablet's address bar
++        // sits in a different kind of layout, so just creating the controller there crashes the
++        // browser. An unfolded foldable phone keeps its full bottom toolbar while a form field has
++        // focus.
++        if (!mIsTablet) {
++            mMiniOriginBarController =
++                    new MiniOriginBarController(
++                            mLocationBar,
++                            mFormFieldFocusedSupplier,
++                            mBottomSheetController,
++                            mWindowAndroid.getKeyboardDelegate(),
++                            mActivity,
++                            mControlContainer,
++                            mSuppressToolbarSceneLayerSupplier,
++                            mBrowserControlsSizer,
++                            assertNonNull(mWindowAndroid.getInsetObserver()),
++                            controlContainerTranslationSupplier,
++                            keyboardAccessoryStateSupplier.getIsSheetShowingSupplier(),
++                            this::isUrlBarFocused);
++        }
+     }
+ 
+     // TODO(b/315204103): add tests
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
-index 2ad0398..0319081 100644
+index 2ad0398..497c97e 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
-@@ -94,6 +94,30 @@ public interface ControlContainer extends TabStripTransitionDelegate {
+@@ -94,6 +94,35 @@ public interface ControlContainer extends TabStripTransitionDelegate {
       */
      CoordinatorLayout.LayoutParams mutateToolbarLayoutParams();
  
@@ -22,6 +138,11 @@ index 2ad0398..0319081 100644
 +     */
 +    default void setThoriumBottomAnchored(boolean bottomAnchored) {}
 +
++    /** Thorium: returns the value last passed to {@link #setThoriumBottomAnchored(boolean)}. */
++    default boolean isThoriumBottomAnchored() {
++        return false;
++    }
++
 +    /**
 +     * Thorium: returns the top margin the toolbar view needs inside the container while the
 +     * toolbar is at the top, i.e. the space kept for a tablet's tab strip. 0 on phones.
@@ -33,25 +154,6 @@ index 2ad0398..0319081 100644
      /**
       * Toggle display of only the location bar, hiding all other toolbar affordances. This is only
       * valid in cases where there is a location bar view.
-diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
-index 1ba25db..7e1ecb1 100644
---- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
-+++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/MiniOriginBarController.java
-@@ -446,9 +446,13 @@ public class MiniOriginBarController implements Observer {
-     private @MiniOriginState int getNewMiniOriginState(@MiniOriginEvent int miniOriginEvent) {
-         switch (mMiniOriginBarState) {
-             case MiniOriginState.NOT_READY -> {
-+                // Thorium: the mini origin bar only works with the phone toolbar. A tablet's
-+                // toolbar (an unfolded foldable phone with the address bar at the bottom) keeps
-+                // its full bottom toolbar while a form field has focus.
-                 if ((mIsFormFieldFocusedSupplier.get() || mIsCobrowseSheetOpen)
-                         && mBrowserControlsSizer.getControlsPosition() == ControlsPosition.BOTTOM
--                        && !mIsOmniboxFocusedSupplier.getAsBoolean()) {
-+                        && !mIsOmniboxFocusedSupplier.getAsBoolean()
-+                        && !mControlContainer.keepsThoriumTabStripSpace()) {
-                     return isKeyboardShowing() ? MiniOriginState.SHOWING : MiniOriginState.READY;
-                 }
-                 return MiniOriginState.NOT_READY;
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
 index 1040430..4f6058e 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
@@ -126,7 +228,7 @@ index 1040430..4f6058e 100644
                  newControlsPosition == ControlsPosition.BOTTOM ? 0 : mHairlineHeight;
  
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
-index 930a043..ff592cf 100644
+index d74a091..8c309f3 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
 @@ -130,6 +130,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
@@ -139,7 +241,7 @@ index 930a043..ff592cf 100644
      private final Rect mToolbarCaptureSize = new Rect();
      private final Rect mTouchHitRect = new Rect();
  
-@@ -344,6 +347,66 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -344,6 +347,71 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
          return toolbarLayoutParams;
      }
  
@@ -153,6 +255,11 @@ index 930a043..ff592cf 100644
 +        if (mIsThoriumBottomAnchored == bottomAnchored) return;
 +        mIsThoriumBottomAnchored = bottomAnchored;
 +        applyThoriumTabStripSpace();
++    }
++
++    @Override
++    public boolean isThoriumBottomAnchored() {
++        return mIsThoriumBottomAnchored;
 +    }
 +
 +    @Override
@@ -206,7 +313,7 @@ index 930a043..ff592cf 100644
      @Override
      public void toggleLocationBarOnlyMode(boolean showLocationBarOnly) {
          if (mShowLocationBarOnly == showLocationBarOnly) return;
-@@ -443,15 +506,19 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -443,15 +511,19 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
          // include getVerticalTabsTopMargin() in its own topMargin.
          int toolbarViewTopMargin =
                  ChromeFeatureList.sToolbarSnapshotRefactor.isEnabled() ? 0 : tabStripHeight;
@@ -234,7 +341,7 @@ index 930a043..ff592cf 100644
          }
  
          // Update the find toolbar view or view stub. We only do this for tablets
-@@ -567,6 +634,8 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -567,6 +639,8 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
          new Handler()
                  .post(
                          () -> {
@@ -243,7 +350,7 @@ index 930a043..ff592cf 100644
                              int minHeight =
                                      mToolbar.getTabStripHeight()
                                              + getToolbarHeight()
-@@ -603,6 +672,14 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -603,6 +677,14 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
          // it'll block the real tab strip in the compositor.
          if (mIsCompositorInitialized) return;
  
@@ -258,7 +365,7 @@ index 930a043..ff592cf 100644
          boolean isInDesktopWindow = appHeaderState != null && appHeaderState.isInDesktopWindow();
          Drawable backgroundColor =
                  new ColorDrawable(
-@@ -719,6 +796,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -719,6 +801,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
              var lp = (MarginLayoutParams) mToolbarHairline.getLayoutParams();
              lp.topMargin = mToolbar.getTabStripHeight() + mToolbarLayoutHeight;
              mToolbarHairline.setLayoutParams(lp);
@@ -268,7 +375,7 @@ index 930a043..ff592cf 100644
          }
  
          assert mToolbarContainer.getResourceAdapter() != null;
-@@ -1287,6 +1367,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -1287,6 +1372,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
      private boolean isOnTabStrip(MotionEvent e) {
          // If the tab strip is showing, allow the tab strip to consume its gestures.
          // Otherwise, permit bottom toolbar to handle swipe up gesture to open tab switcher.
@@ -278,7 +385,7 @@ index 930a043..ff592cf 100644
          int tabStripHeight = mToolbar.getTabStripHeight();
          return tabStripHeight != 0 && e.getY() <= tabStripHeight;
      }
-@@ -1465,8 +1548,11 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
+@@ -1465,8 +1553,11 @@ public class ToolbarControlContainer extends OptimizedFrameLayout
       * Vertical Tabs is active.
       */
      private void updateToolbarContainerTopMargin() {
