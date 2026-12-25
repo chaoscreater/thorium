@@ -256,6 +256,14 @@ jobs:
             'isThoriumBottomAddressBarOnNtp('
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java \
             'DeviceInfo.isFoldable()'
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java \
+            'isThoriumForcedToTop()'
+          check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java \
+            'isThoriumOnExternalScreen('
+          check chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java \
+            'handleThoriumReservedShortcut('
+          check chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java \
+            'ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
             'applyThoriumTabStripSpace()'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java \
@@ -384,6 +392,13 @@ jobs:
               ../../chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java^ \
+              ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java^ \
+              ../../chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java^ \
+              ../../chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java^ \
+              ../../chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java^ \
+              ../../components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java^ \
+              ../../components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java^ \
+              ../../ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java^ \
               ../../chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedRootUiCoordinator.java^ \

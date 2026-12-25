@@ -1,5 +1,5 @@
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java b/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
-index 9029e51..98adb55 100644
+index 9029e517..98adb55a 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/findinpage/FindToolbarTablet.java
 @@ -18,6 +18,7 @@ import android.view.View;
@@ -43,7 +43,7 @@ index 9029e51..98adb55 100644
              lp.topMargin = Math.max(0, anchorBottom - mYInsetPx);
              lp.setMarginEnd(mBaseMarginEnd + mCurrentSideUiMarginEnd);
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
-index 7bbfad9..54de401 100644
+index 7bbfad9b..301adc6d 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/ntp/NewTabPage.java
 @@ -44,6 +44,7 @@ import org.chromium.chrome.browser.app.feed.FeedActionDelegateImpl;
@@ -54,7 +54,24 @@ index 7bbfad9..54de401 100644
  import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
  import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
  import org.chromium.chrome.browser.device_lock.DeviceLockActivityLauncherImpl;
-@@ -937,6 +938,14 @@ public class NewTabPage
+@@ -886,13 +887,15 @@ public class NewTabPage
+      * <p>Upstream moves the toolbar back to the top on the NTP, where the NTP's search box takes
+      * the place of the address bar. When the user picked the bottom address bar, Thorium keeps
+      * the whole toolbar (address bar and buttons) at the bottom on the NTP as well, like on every
+-     * other page. The NTP's own search box stays where it is.
++     * other page. The NTP's own search box stays where it is. On an external screen, such as
++     * Samsung DeX, the address bar always stays at the top.
+      *
+      * @param context The {@link Context} used to check whether the address bar can be moved.
+      */
+     public static boolean isThoriumBottomAddressBarOnNtp(Context context) {
+         return ToolbarPositionController.isToolbarPositionCustomizationEnabled(
+                         context, /* isCustomTab= */ false)
++                && !ToolbarPositionController.isThoriumOnExternalScreen(context)
+                 && !AddressBarPreference.isToolbarConfiguredToShowOnTop();
+     }
+ 
+@@ -937,6 +940,14 @@ public class NewTabPage
       *     strip.
       */
      private int getToolbarExtraYOffset() {
@@ -70,10 +87,19 @@ index 7bbfad9..54de401 100644
                  - mToolbarHeight
                  - mTabStripHeightSupplier.get();
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index 7865caa..ece35d4 100644
+index 7865caa9..a418354d 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-@@ -2164,20 +2164,26 @@ public class ToolbarManager
+@@ -2156,6 +2156,8 @@ public class ToolbarManager
+                                 .getSupplierForKeyboardInset(),
+                         this::getProgressBarTopAnchorId,
+                         mWindowAndroid);
++        // Thorium: keeps the toolbar at the top while the browser is in a desktop window.
++        mToolbarPositionController.setThoriumDesktopWindowStateManager(mDesktopWindowStateManager);
+         // Drive the customization-path progress bar anchor update reactively through the
+         // TopControlsStacker (via ToolbarProgressBarLayer) rather than manual calls.
+         mToolbarProgressBarLayer.setCustomizationAnchorUpdater(
+@@ -2164,20 +2166,26 @@ public class ToolbarManager
          // (it runs before this wiring). Subsequent updates arrive reactively via the stacker.
          mToolbarProgressBarLayer.updateTopAnchorView();
  
@@ -114,8 +140,18 @@ index 7865caa..ece35d4 100644
      }
  
      // TODO(b/315204103): add tests
+@@ -3800,6 +3808,9 @@ public class ToolbarManager
+     private void maybeShowBottomToolbarIph() {
+         if (!ToolbarPositionController.isToolbarPositionCustomizationEnabled(
+                         mActivity, mIsCustomTab)
++                // Thorium: nothing to promote while the toolbar has to stay at the top.
++                || (mToolbarPositionController != null
++                        && mToolbarPositionController.isThoriumForcedToTop())
+                 || mLocationBarModel.getCurrentGurl().isEmpty()
+                 || UrlUtilities.isNtpUrl(mLocationBarModel.getCurrentGurl())) {
+             return;
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
-index 2ad0398..497c97e 100644
+index 2ad03985..497c97ee 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ControlContainer.java
 @@ -94,6 +94,35 @@ public interface ControlContainer extends TabStripTransitionDelegate {
@@ -154,11 +190,167 @@ index 2ad0398..497c97e 100644
      /**
       * Toggle display of only the location bar, hiding all other toolbar affordances. This is only
       * valid in cases where there is a location bar view.
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java
+index 4d9d26b0..2831f89b 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarLongPressMenuHandler.java
+@@ -239,7 +239,9 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
+     @VisibleForTesting
+     ModelList buildMenuItems(boolean onTop) {
+         ModelList itemList = new ModelList();
+-        if (mIsBottomToolbarEnabled) {
++        // Thorium: the address bar stays at the top on an external screen, such as Samsung DeX.
++        if (mIsBottomToolbarEnabled
++                && !ToolbarPositionController.isThoriumOnExternalScreen(mContext)) {
+             itemList.add(
+                     new ListItemBuilder()
+                             .withTitleRes(
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
-index 1040430..4f6058e 100644
+index 10404302..ba3b26c0 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
-@@ -541,7 +541,12 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+@@ -5,9 +5,11 @@ package org.chromium.chrome.browser.toolbar;
+ 
+ import static org.chromium.build.NullUtil.assumeNonNull;
+ 
++import android.content.ComponentCallbacks;
+ import android.content.Context;
+ import android.content.SharedPreferences;
+ import android.content.SharedPreferences.OnSharedPreferenceChangeListener;
++import android.content.res.Configuration;
+ import android.os.Handler;
+ import android.view.Gravity;
+ import android.view.View;
+@@ -46,6 +48,7 @@ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.tab.Tab;
+ import org.chromium.chrome.browser.toolbar.settings.AddressBarPreference;
+ import org.chromium.chrome.browser.toolbar.top.ToolbarLayout;
++import org.chromium.chrome.browser.ui.desktop_windowing.AppHeaderUtils;
+ import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+ import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeUtils;
+ import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
+@@ -54,12 +57,16 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
+ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
+ import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
++import org.chromium.components.browser_ui.desktop_windowing.AppHeaderState;
++import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
++import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager.AppHeaderObserver;
+ import org.chromium.components.embedder_support.util.UrlUtilities;
+ import org.chromium.components.user_prefs.UserPrefs;
+ import org.chromium.ui.KeyboardVisibilityDelegate;
+ import org.chromium.ui.KeyboardVisibilityDelegate.KeyboardVisibilityListener;
+ import org.chromium.ui.base.DeviceFormFactor;
+ import org.chromium.ui.base.WindowAndroid;
++import org.chromium.ui.display.DisplayUtil;
+ import org.chromium.ui.insets.InsetObserver;
+ import org.chromium.ui.util.TokenHolder;
+ import org.chromium.url.GURL;
+@@ -186,6 +193,34 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+ 
+     private int mAndroidControlsHidingToken = TokenHolder.INVALID_TOKEN;
+ 
++    // Thorium: used to keep the toolbar at the top on external screens and in desktop windows. See
++    // isThoriumForcedToTop().
++    private final Context mThoriumContext;
++    private final ComponentCallbacks mThoriumComponentCallbacks =
++            new ComponentCallbacks() {
++                @Override
++                public void onConfigurationChanged(Configuration newConfig) {
++                    // The window may have moved to another screen.
++                    updateCurrentPosition();
++                }
++
++                @Override
++                public void onLowMemory() {}
++            };
++    private final AppHeaderObserver mThoriumAppHeaderObserver =
++            new AppHeaderObserver() {
++                @Override
++                public void onAppHeaderStateChanged(AppHeaderState newState) {
++                    updateCurrentPosition();
++                }
++
++                @Override
++                public void onDesktopWindowingModeChanged(boolean isInDesktopWindow) {
++                    updateCurrentPosition();
++                }
++            };
++    private @Nullable DesktopWindowStateManager mThoriumDesktopWindowStateManager;
++
+     /**
+      * @param browserControlsSizer {@link BrowserControlsSizer}, used to manipulate position of the
+      *     browser controls and relative heights of the top and bottom controls.
+@@ -247,6 +282,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+             NonNullObservableSupplier<Integer> keyboardHeightSupplier,
+             Supplier<Integer> topAnchorViewIdSupplier,
+             WindowAndroid windowAndroid) {
++        mThoriumContext = context;
+         mBrowserControlsSizer = browserControlsSizer;
+         mIsNtpWithFakeboxShowingSupplier = isNtpWithFakeboxShowingSupplier;
+         mIsTabSwitcherFinishedShowingSupplier = isTabSwitcherFinishedShowingSupplier;
+@@ -479,9 +515,49 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+ 
+         updateCurrentPosition();
+         mHandler = handler;
++        mThoriumContext.registerComponentCallbacks(mThoriumComponentCallbacks);
++    }
++
++    /**
++     * Thorium: sets the {@link DesktopWindowStateManager} that tells whether the browser is in a
++     * desktop window. Null if the device doesn't support desktop windowing.
++     */
++    public void setThoriumDesktopWindowStateManager(
++            @Nullable DesktopWindowStateManager desktopWindowStateManager) {
++        if (mThoriumDesktopWindowStateManager != null) {
++            mThoriumDesktopWindowStateManager.removeObserver(mThoriumAppHeaderObserver);
++        }
++        mThoriumDesktopWindowStateManager = desktopWindowStateManager;
++        if (mThoriumDesktopWindowStateManager != null) {
++            mThoriumDesktopWindowStateManager.addObserver(mThoriumAppHeaderObserver);
++        }
++        updateCurrentPosition();
++    }
++
++    /**
++     * Thorium: returns whether the toolbar stays at the top whatever the user's address bar
++     * setting, because the browser is on an external screen (such as Samsung DeX) or in a desktop
++     * window. The setting is meant for reaching the address bar on a hand-held phone. On top of
++     * that, a desktop window draws the tab strip in its title bar, where the system only passes
++     * clicks on to the areas that the control container reports. Those areas are relative to the
++     * container, so it has to be at the top for the tabs' buttons to work.
++     */
++    public boolean isThoriumForcedToTop() {
++        return isThoriumOnExternalScreen(mThoriumContext)
++                || AppHeaderUtils.isAppInDesktopWindow(mThoriumDesktopWindowStateManager);
++    }
++
++    /** Thorium: returns whether {@code context} is shown on a screen other than the phone's own. */
++    public static boolean isThoriumOnExternalScreen(Context context) {
++        return !DisplayUtil.isContextInDefaultDisplay(context);
+     }
+ 
+     public void destroy() {
++        mThoriumContext.unregisterComponentCallbacks(mThoriumComponentCallbacks);
++        if (mThoriumDesktopWindowStateManager != null) {
++            mThoriumDesktopWindowStateManager.removeObserver(mThoriumAppHeaderObserver);
++            mThoriumDesktopWindowStateManager = null;
++        }
+         mIsNtpWithFakeboxShowingSupplier.removeObserver(mIsNtpShowingObserver);
+         mIsTabSwitcherFinishedShowingSupplier.removeObserver(mIsTabSwitcherFinishedShowingObserver);
+         mIsOmniboxFocusedSupplier.removeObserver(mIsOmniboxFocusedObserver);
+@@ -524,7 +600,9 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+     public boolean doesPrefMismatchPosition() {
+         @ControlsPosition
+         int positionForPref =
+-                isToolbarConfiguredToShowOnTop() ? ControlsPosition.TOP : ControlsPosition.BOTTOM;
++                isToolbarConfiguredToShowOnTop() || isThoriumForcedToTop()
++                        ? ControlsPosition.TOP
++                        : ControlsPosition.BOTTOM;
+         return assumeNonNull(mCurrentPosition.get()) != positionForPref;
+     }
+ 
+@@ -541,7 +619,12 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
              Context context, boolean isCustomTab) {
          return !isCustomTab
                  && !DeviceInfo.isAutomotive()
@@ -172,7 +364,16 @@ index 1040430..4f6058e 100644
      }
  
      @Override
-@@ -623,6 +628,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+@@ -590,7 +673,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+                         isPictureInPictureShowing,
+                         isFormFieldFocusedWithKeyboardVisible,
+                         isBrowserControlsHidden,
+-                        isToolbarConfiguredToShowOnTop(),
++                        isToolbarConfiguredToShowOnTop() || isThoriumForcedToTop(),
+                         mCurrentPosition.get());
+         @ControlsPosition
+         int newControlsPosition =
+@@ -623,6 +706,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
              Log.i(TAG, "Set a new control position: %d.", newControlsPosition);
          }
  
@@ -186,7 +387,7 @@ index 1040430..4f6058e 100644
          if (newControlsPosition == ControlsPosition.TOP) {
              newTopHeight = mBrowserControlsSizer.getTopControlsHeight() + controlContainerHeight;
              updateLayerVisibility(animatingToTop);
-@@ -631,6 +643,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+@@ -631,6 +721,13 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
          } else {
              maybeForceBottomToolbarLayoutUpdateAndCapture(ntpShowing);
  
@@ -200,7 +401,7 @@ index 1040430..4f6058e 100644
              newTopHeight = mBrowserControlsSizer.getTopControlsHeight() - controlContainerHeight;
              updateLayerVisibility(animatingToBottom);
              CoordinatorLayout.LayoutParams progressBarLayoutParams =
-@@ -683,14 +702,24 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+@@ -683,14 +780,24 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
          int verticalGravity =
                  newControlsPosition == ControlsPosition.TOP ? Gravity.TOP : Gravity.BOTTOM;
          layoutParams.gravity = Gravity.START | verticalGravity;
@@ -227,8 +428,29 @@ index 1040430..4f6058e 100644
          toolbarLayoutParams.bottomMargin =
                  newControlsPosition == ControlsPosition.BOTTOM ? 0 : mHairlineHeight;
  
+@@ -843,6 +950,11 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+                         && UrlUtilities.isNtpUrl(tab.getUrl())
+                         && !tab.isIncognitoBranded();
+ 
++        // Thorium: see isThoriumForcedToTop().
++        WindowAndroid window = tab != null ? tab.getWindowAndroid() : null;
++        Context context = window != null ? window.getContext().get() : null;
++        boolean isOnExternalScreen = context != null && isThoriumOnExternalScreen(context);
++
+         return calculateStateTransition(
+                         /* prefStateChanged= */ false,
+                         /* ntpShowing= */ isRegularNtp,
+@@ -852,7 +964,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+                         /* isPictureInPictureShowing= */ false,
+                         /* isFormFieldFocusedWithKeyboardVisible= */ false,
+                         /* isBrowserControlsHidden= */ false,
+-                        isToolbarConfiguredToShowOnTop(),
++                        isToolbarConfiguredToShowOnTop() || isOnExternalScreen,
+                         /* currentPosition= */ ControlsPosition.BOTTOM)
+                 == StateTransition.SNAP_TO_TOP;
+     }
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
-index d74a091..8c309f3 100644
+index d74a0917..8c309f31 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java
 @@ -130,6 +130,9 @@ public class ToolbarControlContainer extends OptimizedFrameLayout

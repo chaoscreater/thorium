@@ -1,0 +1,149 @@
+diff --git a/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java b/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
+index d034064..18bfaff 100644
+--- a/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
++++ b/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
+@@ -35,12 +35,14 @@ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.ui.UiUtils;
+ import org.chromium.ui.base.WindowAndroid;
++import org.chromium.ui.display.DisplayUtil;
+ import org.chromium.ui.modaldialog.DialogDismissalCause;
+ import org.chromium.ui.modaldialog.ModalDialogManager;
+ import org.chromium.ui.modaldialog.ModalDialogProperties;
+ import org.chromium.ui.modelutil.PropertyModel;
+ import org.chromium.ui.text.EmptyTextWatcher;
+ import org.chromium.ui.widget.TextViewWithLeading;
++import org.chromium.ui.widget.Toast;
+ 
+ /** A JNI bridge to interact with the extension install dialog. */
+ @JNINamespace("extensions")
+@@ -70,6 +72,20 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
+                 new PropertyModel.Builder(ModalDialogProperties.ALL_KEYS)
+                         .with(ModalDialogProperties.CONTROLLER, this)
+                         .with(ModalDialogProperties.FILTER_TOUCH_FOR_SECURITY, true)
++                        // Thorium: on an external screen, such as Samsung DeX, other windows often
++                        // cover part of the browser. Only ignore taps at a covered point there.
++                        .with(
++                                ModalDialogProperties.ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED,
++                                !DisplayUtil.isContextInDefaultDisplay(context))
++                        // Thorium: say why nothing happens when a tap is ignored.
++                        .with(
++                                ModalDialogProperties.TOUCH_FILTERED_CALLBACK,
++                                () ->
++                                        Toast.makeText(
++                                                        context,
++                                                        R.string.extension_install_tap_ignored,
++                                                        Toast.LENGTH_LONG)
++                                                .show())
+                         .with(
+                                 ModalDialogProperties.BUTTON_TAP_PROTECTION_PERIOD_MS,
+                                 UiUtils.PROMPT_INPUT_PROTECTION_SHORT_DELAY_MS);
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 40d0079..605d515 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -560,6 +560,9 @@ For more settings that use data to improve your Chrome experience, go to <ph nam
+         <message name="IDS_EXTENSIONS_REQUEST_ACCESS_MESSAGE_DESCRIPTION_MULTIPLE_EXTENSIONS" desc="The description of the request access message banner for multiple extensions" formatter_data="android_java">
+           <ph name="WEBSITE">%1$s</ph> needs your permission to run <ph name="COUNT">%2$s</ph> extensions
+         </message>
++        <message name="IDS_EXTENSION_INSTALL_TAP_IGNORED" desc="Toast shown when a tap on a button of the 'Add extension' dialog is ignored for security, because a window of another app covers the dialog.">
++          Tap ignored for your security: another app is showing on top of this window
++        </message>
+         <message name="IDS_SITE_SEARCH_EXTENSIONS_MENU_MANAGE" desc="Menu item to manage extensions">
+           Manage
+         </message>
+diff --git a/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java b/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java
+index 25d897c..5d8cdd1 100644
+--- a/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java
++++ b/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java
+@@ -91,6 +91,7 @@ public class ModalDialogView extends BoundedLinearLayout implements View.OnClick
+     private @Nullable OnClickListener mTitleMoreButtonListener;
+     private boolean mShouldWrapCustomViewScrollable;
+     private boolean mFilterTouchForSecurity;
++    private boolean mAllowTouchWhenPartiallyObscured;
+     private @Nullable Runnable mOnTouchFilteredCallback;
+     private final Set<View> mTouchFilterableViews = new HashSet<>();
+     private ViewGroup mFooterContainer;
+@@ -497,6 +498,21 @@ public class ModalDialogView extends BoundedLinearLayout implements View.OnClick
+         }
+     }
+ 
++    /**
++     * Thorium: see {@link ModalDialogProperties#ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED}.
++     *
++     * @param allow Whether to only filter button touches at a point that another window covers.
++     */
++    void setAllowTouchWhenPartiallyObscured(boolean allow) {
++        if (mAllowTouchWhenPartiallyObscured == allow) return;
++
++        mAllowTouchWhenPartiallyObscured = allow;
++        // The properties can be set in any order.
++        if (mFilterTouchForSecurity) {
++            mTouchFilterableViews.forEach(this::setupFilterTouchForView);
++        }
++    }
++
+     /**
+      * @param duration The duration for which dialog buttons should not react to any tap event after
+      *         this view is displayed to prevent potentially unintentional user interactions.
+@@ -515,11 +531,16 @@ public class ModalDialogView extends BoundedLinearLayout implements View.OnClick
+ 
+     /** Setup touch filters to block events when buttons are obscured by another window. */
+     private void setupFilterTouchForView(View view) {
+-        view.setFilterTouchesWhenObscured(true);
++        // Thorium: when partially obscured windows are fine, the listener below does the filtering
++        // of covered touches as well, so that the callback runs for them.
++        view.setFilterTouchesWhenObscured(!mAllowTouchWhenPartiallyObscured);
++        int blockedFlag =
++                mAllowTouchWhenPartiallyObscured
++                        ? MotionEvent.FLAG_WINDOW_IS_OBSCURED
++                        : MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED;
+         view.setOnTouchListener(
+                 (View v, MotionEvent ev) -> {
+-                    boolean shouldBlockTouchEvent =
+-                            (ev.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0;
++                    boolean shouldBlockTouchEvent = (ev.getFlags() & blockedFlag) != 0;
+                     if (shouldBlockTouchEvent
+                             && mOnTouchFilteredCallback != null
+                             && ev.getAction() == MotionEvent.ACTION_DOWN) {
+diff --git a/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java b/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java
+index 3404caa..133c2b8 100644
+--- a/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java
++++ b/components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java
+@@ -150,6 +150,9 @@ public class ModalDialogViewBinder
+             assert checkFilterTouchConsistency(model);
+             view.setFilterTouchForSecurity(
+                     model.get(ModalDialogProperties.FILTER_TOUCH_FOR_SECURITY));
++        } else if (ModalDialogProperties.ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED == propertyKey) {
++            view.setAllowTouchWhenPartiallyObscured(
++                    model.get(ModalDialogProperties.ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED));
+         } else if (ModalDialogProperties.TOUCH_FILTERED_CALLBACK == propertyKey) {
+             view.setOnTouchFilteredCallback(
+                     model.get(ModalDialogProperties.TOUCH_FILTERED_CALLBACK));
+diff --git a/ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java b/ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java
+index 152b390..205ef16 100644
+--- a/ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java
++++ b/ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java
+@@ -284,6 +284,14 @@ public class ModalDialogProperties {
+     public static final ReadableBooleanPropertyKey FILTER_TOUCH_FOR_SECURITY =
+             new ReadableBooleanPropertyKey();
+ 
++    /**
++     * Thorium: with {@link #FILTER_TOUCH_FOR_SECURITY}, whether to still accept button touch events
++     * while another window covers a different part of the dialog's window. Touches at a point that
++     * another window covers are always filtered.
++     */
++    public static final ReadableBooleanPropertyKey ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED =
++            new ReadableBooleanPropertyKey();
++
+     /**
+      * Callback to be called when the modal dialog filters touch events because the buttons are
+      * obscured by another window.
+@@ -423,6 +431,7 @@ public class ModalDialogProperties {
+                 CHANGE_CUSTOM_VIEW_OR_BUTTONS,
+                 TOUCH_FILTERED_CALLBACK,
+                 FILTER_TOUCH_FOR_SECURITY,
++                ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED,
+                 WRAP_CUSTOM_VIEW_IN_SCROLLABLE,
+                 TITLE_SCROLLABLE,
+                 TITLE_MORE_BUTTON_DELEGATE,

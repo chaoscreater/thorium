@@ -43,8 +43,47 @@ index cdac1f1c7aedc..b544aec22dae9 100644
  ASH_PUBLIC_EXPORT inline constexpr AcceleratorData
      kToggleCameraAllowedAcceleratorData[] = {
          {true, ui::VKEY_CAMERA_ACCESS_TOGGLE, ui::EF_NONE,
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 44e33fe..113db95 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -5822,8 +5822,34 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+         }
+     }
+ 
++    /**
++     * Thorium: handles the tab shortcuts that are reserved for the browser before the focused view
++     * or web page gets the key.
++     *
++     * @return Whether the key was handled.
++     */
++    private boolean handleThoriumReservedShortcut(KeyEvent event) {
++        if (!mUiWithNativeInitialized || !KeyboardShortcuts.isThoriumReservedShortcut(event)) {
++            return false;
++        }
++        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
++            return onKeyDown(event.getKeyCode(), event);
++        }
++        // Don't pass the rest of a handled key press on to the page.
++        return true;
++    }
++
++    @Override
++    public boolean preHandleKeyboardEvent(KeyEvent event) {
++        // The on-screen keyboard app can pass keys straight to the page, without a call to
++        // dispatchKeyEvent().
++        return handleThoriumReservedShortcut(event) || super.preHandleKeyboardEvent(event);
++    }
++
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent event) {
++        if (handleThoriumReservedShortcut(event)) return true;
++
+         Boolean result =
+                 KeyboardShortcuts.dispatchKeyEvent(
+                         event,
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java b/chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java
-index 8d60e751814ea..3ece4a43358f4 100644
+index 8d60e751..52c06c50 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java
 @@ -8,6 +8,7 @@ import static org.chromium.base.ui.KeyboardUtils.ALT;
@@ -144,7 +183,33 @@ index 8d60e751814ea..3ece4a43358f4 100644
      /**
       * {@code KeyCombo} defines the structure for representing a single combination (keycode +
       * modifier) for a keyboard shortcut.
-@@ -1297,6 +1343,43 @@ public class KeyboardShortcuts {
+@@ -842,6 +888,25 @@ public class KeyboardShortcuts {
+                 new KeyCombo(KeyEvent.KEYCODE_O, KeyEvent.META_CTRL_ON));
+     }
+ 
++    /**
++     * Thorium: returns whether {@code event} is a tab shortcut that web pages can't override: Ctrl+T
++     * (new tab), Ctrl+W or Ctrl+F4 (close tab) and Ctrl+Shift+T (reopen the closed tab). Desktop
++     * Chromium reserves these for the browser as well, so that a page can't keep a tab from being
++     * closed. Upstream only acts on them on Android once the page has passed them back, which is
++     * also what happens when the ThoriumKeyboardShortcuts feature is disabled.
++     */
++    public static boolean isThoriumReservedShortcut(KeyEvent event) {
++        if (!event.isCtrlPressed()) return false;
++        switch (getKeyboardSemanticMeaning(event)) {
++            case KeyboardShortcutsSemanticMeaning.OPEN_NEW_TAB:
++            case KeyboardShortcutsSemanticMeaning.CLOSE_TAB:
++            case KeyboardShortcutsSemanticMeaning.OPEN_RECENTLY_CLOSED_TAB:
++                return ChromeFeatureList.isEnabled(ChromeFeatureList.THORIUM_KEYBOARD_SHORTCUTS);
++            default:
++                return false;
++        }
++    }
++
+     /**
+      * This should be called from the Activity's dispatchKeyEvent() to handle keyboard shortcuts.
+      *
+@@ -1297,6 +1362,43 @@ public class KeyboardShortcuts {
                      menuOrKeyboardActionController.onMenuOrKeyboardAction(
                              R.id.bookmark_all_tabs, false);
                      return true;

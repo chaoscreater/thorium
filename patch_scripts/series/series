@@ -191,6 +191,7 @@ other/android-extension-side-panel.patch
 other/android-bottom-address-bar-ntp.patch
 other/android-tablet-bottom-address-bar.patch
 other/android-extension-startup-script-wait.patch
+other/android-extension-install-dialog-taps.patch
 
 # 90 - Windows GDI text rendering and native font fallbacks (default off).
 third_party/skia: other/windows-gdi-font-rendering-skia.patch
