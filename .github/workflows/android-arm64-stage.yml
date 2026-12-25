@@ -263,7 +263,7 @@ jobs:
           check chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java \
             'handleThoriumReservedShortcut('
           check chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java \
-            'ALLOW_TOUCH_WHEN_PARTIALLY_OBSCURED'
+            'ALLOW_OBSCURED_TOUCH_AFTER_WARNING'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
             'applyThoriumTabStripSpace()'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java \
