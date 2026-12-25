@@ -1,5 +1,41 @@
+diff --git a/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.cc b/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.cc
+index 69ada0b..fd70620 100644
+--- a/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.cc
++++ b/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.cc
+@@ -87,7 +87,7 @@ ExtensionInstallDialogViewAndroid::ExtensionInstallDialogViewAndroid(
+     content::WebContents* web_contents,
+     std::unique_ptr<InstallPromptData> prompt,
+     ExtensionInstallPrompt::DoneCallback done_callback)
+-    : web_contents_(web_contents),
++    : web_contents_(web_contents ? web_contents->GetWeakPtr() : nullptr),
+       prompt_(std::move(prompt)),
+       done_callback_(std::move(done_callback)) {}
+ 
+diff --git a/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.h b/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.h
+index fb195e0..c4218b8 100644
+--- a/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.h
++++ b/chrome/browser/ui/android/extensions/extension_install_dialog_view_android.h
+@@ -7,7 +7,7 @@
+ 
+ #include <jni.h>
+ 
+-#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "chrome/browser/extensions/extension_install_prompt.h"
+ 
+ namespace content {
+@@ -47,7 +47,8 @@ class ExtensionInstallDialogViewAndroid {
+   // Builds java PropertyModel from `prompt_`.
+   void BuildPropertyModel();
+ 
+-  raw_ptr<content::WebContents> web_contents_;
++  // Thorium: the dialog is app modal, so it can outlive the tab.
++  base::WeakPtr<content::WebContents> web_contents_;
+   std::unique_ptr<InstallPromptData> prompt_;
+   ExtensionInstallPrompt::DoneCallback done_callback_;
+ 
 diff --git a/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java b/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
-index d034064..2a10b59 100644
+index d034064..8f16833 100644
 --- a/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
 +++ b/chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java
 @@ -41,6 +41,7 @@ import org.chromium.ui.modaldialog.ModalDialogProperties;
@@ -29,6 +65,31 @@ index d034064..2a10b59 100644
                          .with(
                                  ModalDialogProperties.BUTTON_TAP_PROTECTION_PERIOD_MS,
                                  UiUtils.PROMPT_INPUT_PROTECTION_SHORT_DELAY_MS);
+@@ -323,7 +336,10 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
+     @CalledByNative
+     public void showDialog() {
+         mDialogModel = mPropertyModelBuilder.build();
+-        mModalDialogManager.showDialog(mDialogModel, ModalDialogManager.ModalDialogType.TAB);
++        // Thorium: not tab modal. That is a View inside the browser's window, where taps with a
++        // finger were found not to reach this dialog. An app modal dialog has a window of its own,
++        // which gets its touches straight from Android.
++        mModalDialogManager.showDialog(mDialogModel, ModalDialogManager.ModalDialogType.APP);
+     }
+ 
+     @Override
+diff --git a/chrome/browser/ui/android/extensions/javatests/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridgeTest.java b/chrome/browser/ui/android/extensions/javatests/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridgeTest.java
+index e762376..a2f6670 100644
+--- a/chrome/browser/ui/android/extensions/javatests/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridgeTest.java
++++ b/chrome/browser/ui/android/extensions/javatests/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridgeTest.java
+@@ -82,7 +82,7 @@ public class ExtensionInstallDialogBridgeTest {
+         reset(mNativeMock);
+         mActivity = Robolectric.buildActivity(MyTestActivity.class).setup().get();
+ 
+-        mModalDialogManager = new FakeModalDialogManager(ModalDialogType.TAB);
++        mModalDialogManager = new FakeModalDialogManager(ModalDialogType.APP);
+         mResources = ApplicationProvider.getApplicationContext().getResources();
+         ExtensionInstallDialogBridgeJni.setInstanceForTesting(mNativeMock);
+ 
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
 index 40d0079..559dc18 100644
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd

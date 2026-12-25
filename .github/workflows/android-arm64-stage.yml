@@ -264,6 +264,8 @@ jobs:
             'handleThoriumReservedShortcut('
           check chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java \
             'ALLOW_OBSCURED_TOUCH_AFTER_WARNING'
+          check chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java \
+            'ModalDialogType.APP'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarControlContainer.java \
             'applyThoriumTabStripSpace()'
           check chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/tab_strip/HeightTransitionHandler.java \
@@ -396,6 +398,7 @@ jobs:
               ../../chrome/android/java/src/org/chromium/chrome/browser/KeyboardShortcuts.java^ \
               ../../chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java^ \
               ../../chrome/browser/ui/android/extensions/java/src/org/chromium/chrome/browser/ui/extensions/ExtensionInstallDialogBridge.java^ \
+              ../../chrome/browser/ui/android/extensions/extension_install_dialog_view_android.cc^ \
               ../../components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogView.java^ \
               ../../components/browser_ui/modaldialog/android/java/src/org/chromium/components/browser_ui/modaldialog/ModalDialogViewBinder.java^ \
               ../../ui/android/java/src/org/chromium/ui/modaldialog/ModalDialogProperties.java^ \
